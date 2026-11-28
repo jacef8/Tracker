@@ -59,6 +59,10 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private int mode = MODE_ALL;
+    // 1.5.12: Follow me and Heading up are their own buttons now. heading = the truck's last
+    // direction of travel from this phone's GPS (degrees), -1 until it has moved.
+    private boolean follow = false, headingUp = false, loggedTap = false;
+    private double heading = -1;
     private long pausedUntil = 0;
     private boolean running = false, fetching = false;
     private String crewKey = "", crewName = "";
@@ -69,6 +73,9 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         getLifecycle().addObserver(this);
         SharedPreferences sp = prefs();
         mode = sp.getInt("mode", MODE_ALL);
+        if (mode == MODE_ME) { mode = MODE_ALL; follow = true; }       // the old "Me" camera = Follow me
+        follow = sp.getBoolean("follow", follow);
+        headingUp = sp.getBoolean("hdg", false);
         map.satellite = sp.getBoolean("sat", true);
         map.onFrame = this::frameCam;
     }
@@ -81,8 +88,10 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
     private long lastAim = 0;
     private void frameCam() {
         long t = System.currentTimeMillis();
+        map.pausedUntil = pausedUntil;
+        map.tRot = headingUp && heading >= 0 ? heading : 0;
         if (t < pausedUntil) return;
-        if (mode == MODE_ME || t - lastAim > 250) { lastAim = t; aimCamera(); }
+        if (follow || t - lastAim > 250) { lastAim = t; aimCamera(); }
     }
     private CarMapRenderer.Person myFix = null;
     private android.location.LocationManager lm = null;
@@ -104,6 +113,7 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
     }
     private void onMyLocation(android.location.Location loc) {
         if (loc == null || (loc.hasAccuracy() && loc.getAccuracy() > 60)) return;
+        if (loc.hasBearing() && loc.hasSpeed() && loc.getSpeed() > 2.0f) heading = loc.getBearing();
         long now = System.currentTimeMillis();
         CarMapRenderer.Person m = new CarMapRenderer.Person();
         m.fLat = loc.getLatitude(); m.fLng = loc.getLongitude(); m.fx = now; m.fixAt = now;
@@ -189,38 +199,58 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         }
     }
     private Template buildTemplate() {
-        String modeLbl = mode == MODE_ALL ? "Everyone" : mode == MODE_PICKS ? "My picks" : "Me";
-        ActionStrip.Builder tb = new ActionStrip.Builder()
-            .addAction(new Action.Builder().setTitle(modeLbl).setOnClickListener(this::cycleMode).build())
-            .addAction(new Action.Builder().setTitle(map.satellite ? "Road map" : "Satellite").setOnClickListener(this::toggleStyle).build());
-        JSONArray crews = cfg().optJSONArray("crews");
-        map.modeLabel = modeLbl; map.multiCrew = crews != null && crews.length() > 1; map.requestDraw();
-        if (crews != null && crews.length() > 1)
-            tb.addAction(new Action.Builder().setTitle("Crews").setOnClickListener(this::openCrews).build());
-        ActionStrip top = tb.build();
+        // 1.5.12: "Now buttons are duplicated" (Jace, 2026-11-28). Everything lives in the map's own
+        // toolbar; Android Auto's top row (shown when the screen is touched, and required) holds only
+        // the crew list, and its side buttons only zoom.
+        syncDock();
+        ActionStrip top = new ActionStrip.Builder()
+            .addAction(new Action.Builder().setTitle("Crew list").setOnClickListener(this::openPeople).build())
+            .build();
         ActionStrip mapStrip = new ActionStrip.Builder()
             .addAction(Action.PAN)
             .addAction(new Action.Builder().setIcon(icon(R.drawable.ic_car_zoom_in)).setOnClickListener(() -> userZoom(1)).build())
             .addAction(new Action.Builder().setIcon(icon(R.drawable.ic_car_zoom_out)).setOnClickListener(() -> userZoom(-1)).build())
-            .addAction(new Action.Builder().setIcon(icon(R.drawable.ic_car_recenter)).setOnClickListener(this::recenter).build())
             .build();
         return new NavigationTemplate.Builder().setActionStrip(top).setMapActionStrip(mapStrip).build();
     }
     private CarIcon icon(int res) { return new CarIcon.Builder(IconCompat.createWithResource(getCarContext(), res)).build(); }
 
+    private void syncDock() {
+        JSONArray crews = cfg().optJSONArray("crews");
+        map.multiCrew = crews != null && crews.length() > 1;
+        map.picks = mode == MODE_PICKS; map.follow = follow; map.headingUp = headingUp;
+        map.pausedUntil = pausedUntil;
+        map.requestDraw();
+    }
+    private void toast(String t) { CarToast.makeText(getCarContext(), t, CarToast.LENGTH_SHORT).show(); }
+    /** Everyone <-> My picks. While Follow me is on, the first tap just turns it off. */
     private void cycleMode() {
-        mode = (mode + 1) % 3;
-        prefs().edit().putInt("mode", mode).apply();
+        if (follow) follow = false; else mode = mode == MODE_PICKS ? MODE_ALL : MODE_PICKS;
+        prefs().edit().putInt("mode", mode).putBoolean("follow", follow).apply();
         pausedUntil = 0; warnedNoPicks = false;
-        CarToast.makeText(getCarContext(), mode == MODE_ALL ? "Following everyone" : mode == MODE_PICKS ? "Following your picks" : "Following you", CarToast.LENGTH_SHORT).show();
-        invalidate(); aimCamera();
+        toast(mode == MODE_PICKS ? "Following your picks" : "Following everyone");
+        syncDock(); aimCamera();
+    }
+    private void toggleFollow() {
+        follow = !follow;
+        prefs().edit().putBoolean("follow", follow).apply();
+        pausedUntil = 0;
+        toast(follow ? "Following you" : mode == MODE_PICKS ? "Following your picks" : "Following everyone");
+        syncDock(); aimCamera();
+    }
+    private void toggleOrient() {
+        headingUp = !headingUp;
+        prefs().edit().putBoolean("hdg", headingUp).apply();
+        toast(!headingUp ? "North up" : heading >= 0 ? "Heading up" : "Heading up: turns once the truck is moving");
+        map.tRot = headingUp && heading >= 0 ? heading : 0;
+        syncDock();
     }
     private void toggleStyle() {
         map.satellite = !map.satellite;
         prefs().edit().putBoolean("sat", map.satellite).apply();
-        invalidate(); map.requestDraw();
+        syncDock();
     }
-    private void recenter() { pausedUntil = 0; aimCamera(); }
+    private void recenter() { pausedUntil = 0; map.pausedUntil = 0; aimCamera(); map.requestDraw(); }
     private void userZoom(int dir) { pausedUntil = System.currentTimeMillis() + PAUSE_MS; map.zoomBy(dir, Float.NaN, Float.NaN); }
 
     // ── surface ──
@@ -243,10 +273,13 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
     @Override public void onClick(float x, float y) {
         String b = map.dockHit(x, y);
         if (b != null) {
+            if (!loggedTap) { loggedTap = true; CarLog.step("toolbar tap " + b); }
             switch (b) {
+                case "crew": openCrews(); break;
                 case "mode": cycleMode(); break;
+                case "follow": toggleFollow(); break;
+                case "orient": toggleOrient(); break;
                 case "style": toggleStyle(); break;
-                case "crews": openCrews(); break;
                 default: recenter();
             }
             return;
@@ -254,15 +287,42 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         if (map.inDock(x, y)) return;
         CarMapRenderer.Person p = map.hit(x, y);
         if (p == null || p.me) return;
-        CarMapRenderer.Person me = null;
-        for (CarMapRenderer.Person q : map.people) if (q.me) me = q;
+        getScreenManager().push(new CarPersonScreen(getCarContext(), p.name, personLine(p, meOf()), p.lat, p.lng));
+    }
+    private CarMapRenderer.Person meOf() { CarMapRenderer.Person me = null; for (CarMapRenderer.Person q : map.people) if (q.me) me = q; return me; }
+    private String personLine(CarMapRenderer.Person p, CarMapRenderer.Person me) {
         String line = p.status == null ? "" : p.status;
         if (me != null) {
             double mi = miles(me.lat, me.lng, p.lat, p.lng);
             String dist = mi < 0.2 ? Math.round(mi * 5280) + " ft away" : (mi < 10 ? String.format(java.util.Locale.US, "%.1f mi away", mi) : Math.round(mi) + " mi away");
             line = line.isEmpty() ? dist : line + " · " + dist;
         }
-        getScreenManager().push(new CarPersonScreen(getCarContext(), p.name, line, p.lat, p.lng));
+        return line;
+    }
+    /** "Crew list": everyone but you, closest first; tap one for Directions. */
+    private void openPeople() {
+        final CarMapRenderer.Person me = meOf();
+        List<CarMapRenderer.Person> ps = new ArrayList<>();
+        for (CarMapRenderer.Person q : map.people) if (!q.me) ps.add(q);
+        if (me != null) java.util.Collections.sort(ps, (x, y) -> Double.compare(miles(me.lat, me.lng, x.lat, x.lng), miles(me.lat, me.lng, y.lat, y.lng)));
+        androidx.car.app.model.ItemList.Builder lb = new androidx.car.app.model.ItemList.Builder();
+        int n = 0;
+        for (final CarMapRenderer.Person q : ps) {
+            if (n >= 6) break;
+            String nm = q.name == null || q.name.trim().isEmpty() ? "?" : q.name;
+            final String ln = personLine(q, me);
+            androidx.car.app.model.Row.Builder rb = new androidx.car.app.model.Row.Builder().setTitle(nm);
+            if (!ln.isEmpty()) rb.addText(ln);
+            rb.setOnClickListener(() -> getScreenManager().push(new CarPersonScreen(getCarContext(), q.name, ln, q.lat, q.lng)));
+            lb.addItem(rb.build()); n++;
+        }
+        if (n == 0) lb.setNoItemsMessage("No one else in this crew is on the map right now");
+        final String title = map.crewName == null || map.crewName.isEmpty() ? "Crew" : map.crewName;
+        getScreenManager().push(new Screen(getCarContext()) {
+            @NonNull @Override public Template onGetTemplate() {
+                return new androidx.car.app.model.ListTemplate.Builder().setTitle(title).setHeaderAction(Action.BACK).setSingleList(lb.build()).build();
+            }
+        });
     }
 
     // ── crews ──
@@ -491,8 +551,12 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         if (ps.isEmpty()) return;
         CarMapRenderer.Person me = null;
         for (CarMapRenderer.Person p : ps) if (p.me) me = p;
-        if (mode == MODE_ME) {
-            if (me != null) map.aim(me.lat, me.lng, map.hasCamera() ? Math.max(map.tZoom, 13) : 15);
+        if (follow) {
+            // You sit in the middle of the open map; a bit lower with Heading up, to see more ahead.
+            if (me != null) {
+                float top = map.freeTop(), bot = map.freeBottom();
+                map.aimAt(me.lat, me.lng, map.hasCamera() ? Math.max(map.tZoom, 13) : 15, map.freeX(), top + (bot - top) * (headingUp ? 0.62f : 0.5f));
+            }
             return;
         }
         List<double[]> pts = new ArrayList<>();
