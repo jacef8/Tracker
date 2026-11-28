@@ -264,16 +264,22 @@ class CarMapRenderer {
     void requestDraw() {
         if (drawQueued) return;
         drawQueued = true;
-        main.postDelayed(this::frame, 33);
+        main.postDelayed(frameTask, 33);
     }
+    // 1.5.13: "when I hit it it's extremely laggy" (Jace, 2026-11-28). The camera eased a fixed
+    // share per frame, so when frames came slowly the glide dragged on for seconds. Now it eases by
+    // time, and the frame cost is reported to car-log so a slow truck shows up in numbers.
+    private long lastFrameAt = 0, perfFrames = 0, perfSum = 0, perfWorst = 0, perfNext = 150;
     private void frame() {
         drawQueued = false;
         boolean moving = false;
         long now = System.currentTimeMillis();
+        double dt = lastFrameAt == 0 ? 33 : Math.max(16, Math.min(500, now - lastFrameAt));
+        lastFrameAt = now;
         for (Person p : people) { place(p, now); if (animating(p, now)) moving = true; }
         if (onFrame != null) try { onFrame.run(); } catch (Exception e) {}
         if (haveCam) {
-            double f = 0.18;
+            double f = 1 - Math.pow(0.82, dt / 33.0);
             if (Math.abs(tZoom - zoom) > 0.002) { zoom += (tZoom - zoom) * f; moving = true; } else zoom = tZoom;
             double ex = wx(tLng, zoom) - wx(lng, zoom), ey = wy(tLat, zoom) - wy(lat, zoom);
             if (Math.abs(ex) > 0.5 || Math.abs(ey) > 0.5) {
@@ -282,10 +288,18 @@ class CarMapRenderer {
         }
         if (tRot != rot) {
             double d = (((tRot - rot) % 360) + 540) % 360 - 180;
-            if (Math.abs(d) > 0.4) { rot = (rot + d * 0.15 + 360) % 360; moving = true; } else rot = tRot;
+            if (Math.abs(d) > 0.4) { rot = (rot + d * (1 - Math.pow(0.85, dt / 33.0)) + 360) % 360; moving = true; } else rot = tRot;
         }
+        long t0 = android.os.SystemClock.uptimeMillis();
         draw();
+        long ms = android.os.SystemClock.uptimeMillis() - t0;
+        perfFrames++; perfSum += ms; perfWorst = Math.max(perfWorst, ms);
+        if (perfFrames >= perfNext) {
+            try { CarLog.step("perf: " + perfFrames + " frames, draw avg " + (perfSum / perfFrames) + " ms, worst " + perfWorst + " ms"); } catch (Throwable t) {}
+            perfNext = perfFrames * 10; perfSum = 0; perfWorst = 0; perfFrames = 0;
+        }
         if (moving) requestDraw();
+        lastMoving = moving;
     }
     private void draw() {
         Surface s = surface; if (s == null || !s.isValid()) return;
@@ -332,7 +346,10 @@ class CarMapRenderer {
             try { c.restoreToCount(sc); } catch (Throwable t) {}
         }
     }
-    private boolean drawnOnce = false;
+    private boolean drawnOnce = false, lastMoving = false;
+    /** Draw right away (a tap), instead of waiting for the next frame slot. */
+    private final Runnable frameTask = this::frame;
+    void drawNow() { main.removeCallbacks(frameTask); drawQueued = false; frame(); }
 
     private String[] layers() {
         return satellite ? new String[]{ "World_Imagery", "Reference/World_Transportation" } : new String[]{ "World_Street_Map" };
@@ -782,15 +799,16 @@ class CarMapRenderer {
     private final Paint dockBg = new Paint(Paint.ANTI_ALIAS_FLAG), dockEdge = new Paint(Paint.ANTI_ALIAS_FLAG);
     { dockEdge.setStyle(Paint.Style.STROKE); }
     private RectF dockBox = null;
+    private float bgTop = -1, bgBot = -1;
     float dockHeight() { return 64 * k; }
     /** Top edge of the toolbar on screen. */
     float dockTop() { Rect a = stable.isEmpty() ? new Rect(0, 0, w, h) : stable; return a.bottom - 8 * k - dockHeight(); }
-    /** Which toolbar button is under a tap ("crew", "mode", "follow", "orient", "style", "center"), or null. */
+    /** Which toolbar button is under a tap ("crew", "mode", "follow", "orient", "style"), or null. */
     String dockHit(float x, float y) {
         for (int i = 0; i < dockRects.size(); i++) {
             RectF r = dockRects.get(i);
             if (x >= r.left - 3 * k && x <= r.right + 3 * k && y >= r.top - 6 * k && y <= r.bottom + 6 * k) {
-                pressedId = dockIds.get(i); pressedAt = System.currentTimeMillis(); requestDraw();
+                pressedId = dockIds.get(i); pressedAt = System.currentTimeMillis();
                 main.postDelayed(this::requestDraw, 260);
                 return pressedId;
             }
@@ -821,9 +839,13 @@ class CarMapRenderer {
         dockBox = bar;
         dockRects.clear(); dockIds.clear();
         boolean dim = underMarks(bar);
-        c.saveLayerAlpha(bar.left - 4 * k, bar.top - 4 * k, bar.right + 4 * k, bar.bottom + 4 * k, dim ? 150 : 255);
+        if (dim) c.saveLayerAlpha(bar.left - 4 * k, bar.top - 4 * k, bar.right + 4 * k, bar.bottom + 4 * k, 150);
+        else c.save();
         // body: dark, see-through, with a soft top-to-bottom shade and a gold border
-        dockBg.setShader(new android.graphics.LinearGradient(0, bar.top, 0, bar.bottom, 0xD01C2530, 0xE00C1116, android.graphics.Shader.TileMode.CLAMP));
+        if (bgTop != bar.top || bgBot != bar.bottom) {
+            bgTop = bar.top; bgBot = bar.bottom;
+            dockBg.setShader(new android.graphics.LinearGradient(0, bar.top, 0, bar.bottom, 0xD01C2530, 0xE00C1116, android.graphics.Shader.TileMode.CLAMP));
+        }
         c.drawRoundRect(bar, 18 * k, 18 * k, dockBg);
         dockEdge.setStrokeWidth(2f * k); dockEdge.setColor(0xDDF0A500);
         c.drawRoundRect(bar, 18 * k, 18 * k, dockEdge);
@@ -833,12 +855,18 @@ class CarMapRenderer {
         boolean recentPress = now - pressedAt < 250;
 
         // ── buttons (right): icon over label ──
-        String[] ids = { "mode", "follow", "orient", "style", "center" };
-        String[] lbls = { picks ? "My picks" : "Everyone", "Follow me", headingUp ? "Heading up" : "North up", satellite ? "Satellite" : "Road map", "Center" };
-        int[] cols = { 0xFF4FC3F7, GOLD, 0xFFBA8CFF, 0xFF66BB6A, 0xFFFF8A65 };
-        boolean[] on = { !follow, follow, headingUp, true, now < pausedUntil };
+        // 1.5.13: no Center button ("I don't know what the center button does", Jace). After you drag
+        // the map, the lit camera button says "Back to ..." in white; tap it to snap back.
+        boolean paused = now < pausedUntil;
+        String[] ids = { "mode", "follow", "orient", "style" };
+        String[] lbls = { paused && !follow ? (picks ? "Back to picks" : "Back to all") : (picks ? "My picks" : "Everyone"),
+                          paused && follow ? "Back to me" : "Follow me",
+                          headingUp ? "Heading up" : "North up", satellite ? "Satellite" : "Road map" };
+        int[] cols = { 0xFF4FC3F7, GOLD, 0xFFBA8CFF, 0xFF66BB6A };
+        boolean[] on = { !follow, follow, headingUp, true };
+        boolean[] back = { paused && !follow, paused && follow, false, false };
         int nb = ids.length; float gap = 5 * k, pad = 8 * k;
-        float bw = Math.max(64 * k, Math.min(84 * k, (bar.width() * 0.62f - gap * (nb - 1)) / nb));
+        float bw = Math.max(64 * k, Math.min(92 * k, (bar.width() * 0.58f - gap * (nb - 1)) / nb));
         float bx = bar.right - pad - nb * bw - (nb - 1) * gap;
         for (int i = 0; i < nb; i++) {
             RectF b = new RectF(bx, bar.top + 7 * k, bx + bw, bar.bottom - 7 * k);
@@ -846,7 +874,7 @@ class CarMapRenderer {
             boolean down = recentPress && ids[i].equals(pressedId);
             fill.setColor((cc & 0x00FFFFFF) | (down ? 0xA0000000 : on[i] ? 0x52000000 : 0x1C000000));
             c.drawRoundRect(b, 12 * k, 12 * k, fill);
-            ring.setColor((cc & 0x00FFFFFF) | (on[i] ? 0xFF000000 : 0x99000000)); ring.setStrokeWidth((on[i] ? 2.2f : 1.4f) * k);
+            ring.setColor(back[i] ? Color.WHITE : (cc & 0x00FFFFFF) | (on[i] ? 0xFF000000 : 0x99000000)); ring.setStrokeWidth((back[i] ? 3f : on[i] ? 2.2f : 1.4f) * k);
             c.drawRoundRect(b, 12 * k, 12 * k, ring);
             drawDockIcon(c, ids[i], b.centerX(), b.top + 16 * k, cc);
             text.setTextAlign(Paint.Align.CENTER);

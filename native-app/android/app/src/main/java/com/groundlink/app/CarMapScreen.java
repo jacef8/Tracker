@@ -225,6 +225,7 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
     private void toast(String t) { CarToast.makeText(getCarContext(), t, CarToast.LENGTH_SHORT).show(); }
     /** Everyone <-> My picks. While Follow me is on, the first tap just turns it off. */
     private void cycleMode() {
+        if (!follow && System.currentTimeMillis() < pausedUntil) { resume(mode == MODE_PICKS ? "Back to your picks" : "Back to everyone"); return; }
         if (follow) follow = false; else mode = mode == MODE_PICKS ? MODE_ALL : MODE_PICKS;
         prefs().edit().putInt("mode", mode).putBoolean("follow", follow).apply();
         pausedUntil = 0; warnedNoPicks = false;
@@ -232,6 +233,7 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         syncDock(); aimCamera();
     }
     private void toggleFollow() {
+        if (follow && System.currentTimeMillis() < pausedUntil) { resume("Back to you"); return; }
         follow = !follow;
         prefs().edit().putBoolean("follow", follow).apply();
         pausedUntil = 0;
@@ -250,7 +252,8 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         prefs().edit().putBoolean("sat", map.satellite).apply();
         syncDock();
     }
-    private void recenter() { pausedUntil = 0; map.pausedUntil = 0; aimCamera(); map.requestDraw(); }
+    /** After a drag: the lit camera button snaps the map back. */
+    private void resume(String msg) { pausedUntil = 0; map.pausedUntil = 0; toast(msg); aimCamera(); }
     private void userZoom(int dir) { pausedUntil = System.currentTimeMillis() + PAUSE_MS; map.zoomBy(dir, Float.NaN, Float.NaN); }
 
     // ── surface ──
@@ -280,8 +283,9 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
                 case "follow": toggleFollow(); break;
                 case "orient": toggleOrient(); break;
                 case "style": toggleStyle(); break;
-                default: recenter();
+                default: break;
             }
+            map.drawNow();
             return;
         }
         if (map.inDock(x, y)) return;
