@@ -45,23 +45,29 @@ class CarMapRenderer {
         // (degrees per ms) and a correction (oLat/oLng) that fades out over BLEND_MS when a new fix
         // lands somewhere other than where the dot had got to.
         double fLat, fLng, vLat, vLng, oLat, oLng; long fx, fixAt, corrAt;
+        // 1.5.14: "still jumpy like slow or infrequent updates" (Jace, 2026-11-29). Phones report
+        // every few seconds to 10+ s; the dot glided 8 s and then sat still until the next fix,
+        // then snapped over in 1.2 s. cad = this person's usual gap between reports; the glide now
+        // lasts about 1.5 reports (8-25 s) and a correction fades in over 2.5 s.
+        long cad;
+        long extrap() { return Math.max(EXTRAP_MS, Math.min(25000, (long) (cad * 1.5))); }
     }
-    static final long EXTRAP_MS = 8000, BLEND_MS = 1200;
+    static final long EXTRAP_MS = 8000, BLEND_MS = 2500;
     /** Where to draw p at time now: the fix, carried forward at its speed for up to 8 s, plus the
      *  fading correction. With no speed this is just the fix. */
     static void place(Person p, long now) {
-        double dt = Math.max(0, Math.min(EXTRAP_MS, now - p.fixAt));
+        double dt = Math.max(0, Math.min(p.extrap(), now - p.fixAt));
         double la = p.fLat + p.vLat * dt, ln = p.fLng + p.vLng * dt;
         double b = p.corrAt > 0 ? 1.0 - (now - p.corrAt) / (double) BLEND_MS : 0;
-        if (b > 0) { la += p.oLat * b; ln += p.oLng * b; }
+        if (b > 0) { b = b * b * (3 - 2 * b); la += p.oLat * b; ln += p.oLng * b; }   // smooth start and stop
         p.lat = la; p.lng = ln;
     }
     static boolean animating(Person p, long now) {
-        return ((p.vLat != 0 || p.vLng != 0) && now - p.fixAt < EXTRAP_MS) || (p.corrAt > 0 && now - p.corrAt < BLEND_MS);
+        return ((p.vLat != 0 || p.vLng != 0) && now - p.fixAt < p.extrap()) || (p.corrAt > 0 && now - p.corrAt < BLEND_MS);
     }
     static void copyMotion(Person from, Person to) {
         to.fLat = from.fLat; to.fLng = from.fLng; to.vLat = from.vLat; to.vLng = from.vLng;
-        to.oLat = from.oLat; to.oLng = from.oLng; to.fx = from.fx; to.fixAt = from.fixAt; to.corrAt = from.corrAt;
+        to.oLat = from.oLat; to.oLng = from.oLng; to.fx = from.fx; to.fixAt = from.fixAt; to.corrAt = from.corrAt; to.cad = from.cad;
         to.lat = from.lat; to.lng = from.lng;
     }
     /** Run once per frame before drawing (the screen keeps the camera on moving dots with it). */
@@ -79,15 +85,60 @@ class CarMapRenderer {
     Rect visible = new Rect(), stable = new Rect();
     double lat = 30.43, lng = -84.98, zoom = 11;          // current camera
     double tLat = lat, tLng = lng, tZoom = zoom;           // target
-    boolean satellite = true;
+    // 1.5.14: "How do we change satellite images?" Same two photo sources as the phone:
+    // 0 = Satellite 1 (Mapbox), 1 = Satellite 2 (Esri), 2 = Road map (Esri streets).
+    int base = 0;
+    static final String MAPBOX_SAT = "https://api.mapbox.com/v4/mapbox.satellite/";
+    static final String MAPBOX_TOKEN = "pk.eyJ1IjoiamFjZWY4IiwiYSI6ImNtcWFkNGhoYjAydjYycnE1Z3JseDRwb2MifQ.AVsUTx3xvNv9fe8Nyw_-Tg";
     // 1.5.12: heading-up. rot = how far the map is turned (degrees, the truck's heading when
     // Heading up is on, else 0); it eases toward tRot. Map pictures, roads, trails and pins are
     // drawn turned; faces, tags and the toolbar stay upright.
     double rot = 0, tRot = 0;
-    /** A place on screen, with the map turned. */
+    // 1.5.14: "Needs a 3d view mode" (Jace, 2026-11-29). tilt = how far the map is tipped back
+    // (degrees, eases toward tTilt). Map pictures, roads, trails and pins go through tiltM after
+    // turning; faces and tags stay upright at their tipped spot. The bottom edge of the open map
+    // stays put; things further up shrink toward the horizon.
+    double tilt = 0, tTilt = 0;
+    private final android.graphics.Matrix tiltM = new android.graphics.Matrix(), tiltInv = new android.graphics.Matrix();
+    private final android.graphics.Camera cam3 = new android.graphics.Camera();
+    private boolean tilted() { return tilt > 0.05; }
+    void buildTilt() {
+        tiltM.reset();
+        if (tilted()) {
+            float px = freeX(), py = dockTop();
+            for (int pass = 0; pass < 2; pass++) {
+                tiltM.reset();
+                cam3.save(); cam3.setLocation(0, 0, -Math.max(8f, h * 1.5f / 72f));
+                cam3.rotateX((float) (pass == 0 ? tilt : -tilt)); cam3.getMatrix(tiltM); cam3.restore();
+                tiltM.preTranslate(-px, -py); tiltM.postTranslate(px, py);
+                float[] t = { px, py - 100 };    // the far side must come out SMALLER (tipped away), not nearer
+                tiltM.mapPoints(t);
+                if (t[1] > py - 100) break;
+            }
+        }
+        if (!tiltM.invert(tiltInv)) tiltInv.reset();
+    }
+    private float[] tiltPt(float x, float y) { float[] q = { x, y }; if (tilted()) tiltM.mapPoints(q); return q; }
+    private float[] untiltPt(float x, float y) { float[] q = { x, y }; if (tilted()) tiltInv.mapPoints(q); return q; }
+    /** A place on screen, with the map turned and tipped. */
     float[] toScreen(double la, double ln) {
         float x = sx(ln), y = sy(la);
-        return rot == 0 ? new float[]{ x, y } : turn(x, y);
+        float[] q = rot == 0 ? new float[]{ x, y } : turn(x, y);
+        return tilted() ? tiltPt(q[0], q[1]) : q;
+    }
+    /** Undo turn(): a turned point back to the unturned map. */
+    private float[] unturnPt(float x, float y) {
+        if (rot == 0) return new float[]{ x, y };
+        double t = Math.toRadians(rot), dx = x - cx(), dy = y - cy();
+        return new float[]{ (float) (cx() + dx * Math.cos(t) - dy * Math.sin(t)), (float) (cy() + dx * Math.sin(t) + dy * Math.cos(t)) };
+    }
+    /** The open screen area (inside these pads) as a box on the flat, turned map. */
+    private RectF freeRectF(float padX, float padTop, float padBot) {
+        Rect a = stable.isEmpty() ? new Rect(0, 0, w, h) : stable;
+        float L = a.left + padX, R = a.right - padX, T0 = a.top + padTop, B = a.bottom - padBot;
+        if (!tilted()) return new RectF(L, T0, R, B);
+        float[] tl = untiltPt(L, T0), tr = untiltPt(R, T0), bl = untiltPt(L, B), br = untiltPt(R, B);
+        return new RectF(Math.max(tl[0], bl[0]), Math.max(tl[1], tr[1]), Math.min(tr[0], br[0]), Math.min(bl[1], br[1]));
     }
     /** An unturned screen point -> where it shows with the map turned. */
     private float[] turn(float x, float y) {
@@ -102,6 +153,7 @@ class CarMapRenderer {
     }
     private boolean onScreenU(float x, float y, float m) {
         float[] q = rot == 0 ? new float[]{ x, y } : turn(x, y);
+        if (tilted()) q = tiltPt(q[0], q[1]);
         return q[0] >= -m && q[1] >= -m && q[0] <= w + m && q[1] <= h + m;
     }
     /** The open map between the top edge and the toolbar, where the camera puts people. */
@@ -129,7 +181,7 @@ class CarMapRenderer {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService net = Executors.newFixedThreadPool(8);
-    private final LruCache<String, Bitmap> tiles = new LruCache<String, Bitmap>(40 * 1024 * 1024) {
+    private final LruCache<String, Bitmap> tiles = new LruCache<String, Bitmap>(72 * 1024 * 1024) {
         @Override protected int sizeOf(String key, Bitmap b) { return b.getByteCount(); }
     };
     private final Set<String> loading = new HashSet<>();
@@ -213,14 +265,16 @@ class CarMapRenderer {
         Rect a = stable.isEmpty() ? new Rect(0, 0, w, h) : stable;
         // 1.5.12: room for a marker and its tag above the toolbar ("the tool bar should not be on top of pins")
         float padX = 46 * k, padTop = 44 * k, padBot = (a.bottom - dockTop()) + 50 * k;
-        double aw = Math.max(80, a.width() - 2 * padX), ah = Math.max(80, a.height() - padTop - padBot);
+        buildTilt();
+        RectF fr = freeRectF(padX, padTop, padBot);
+        double aw = Math.max(80, fr.width()), ah = Math.max(80, fr.height());
         double dx = Math.max(1e-9, maxX - minX), dy = Math.max(1e-9, maxY - minY);
         double z = Math.log(Math.min(aw / dx, ah / dy)) / Math.log(2);
         z = Math.max(3, Math.min(16, z));
         // Centre the box in the stable area (shifted for the label room), then express that as
         // the camera centre, which sits in the middle of the visible area.
         double bcx = (minX + maxX) / 2 * Math.pow(2, z), bcy = (minY + maxY) / 2 * Math.pow(2, z);
-        double scx = a.exactCenterX(), scy = a.exactCenterY() + (padTop - padBot) / 2;
+        double scx = fr.centerX(), scy = fr.centerY();
         double camRx = bcx - (scx - cx()), camRy = bcy - (scy - cy());
         double it = Math.toRadians(rot);
         double camX = camRx * Math.cos(it) - camRy * Math.sin(it), camY = camRx * Math.sin(it) + camRy * Math.cos(it);
@@ -229,10 +283,37 @@ class CarMapRenderer {
     /** Aim so this place shows at screen point (sxT, syT); NaN = middle of the open map. */
     void aimAt(double la, double ln, double z, float sxT, float syT) {
         if (Float.isNaN(sxT)) { sxT = freeX(); syT = (freeTop() + freeBottom()) / 2; }
+        buildTilt();
+        float[] f = untiltPt(sxT, syT); sxT = f[0]; syT = f[1];
         float[] u = unturn(sxT - cx(), syT - cy());
         aim(latOf(wy(la, z) - u[1], z), lngOf(wx(ln, z) - u[0], z), z);
     }
+    /** 1.5.14 Follow me with auto zoom: you at screen point (sxT, syT), zoomed so everyone in
+     *  `others` fits on the open map too ("need an auto zoom to keep everyone in the screen"). */
+    void followFit(double la, double ln, List<double[]> others, float sxT, float syT) {
+        buildTilt();
+        Rect a = stable.isEmpty() ? new Rect(0, 0, w, h) : stable;
+        RectF fr = freeRectF(46 * k, 44 * k, (a.bottom - dockTop()) + 50 * k);
+        float[] an = untiltPt(sxT, syT);
+        double tt = Math.toRadians(-rot), ct = Math.cos(tt), st = Math.sin(tt);
+        double x0 = wx(ln, 0), y0 = wy(la, 0), mx = x0 * ct - y0 * st, my = x0 * st + y0 * ct;
+        double z = others.isEmpty() ? 15 : 16;
+        for (double[] o : others) {
+            double ox0 = wx(o[1], 0), oy0 = wy(o[0], 0);
+            double dx = ox0 * ct - oy0 * st - mx, dy = ox0 * st + oy0 * ct - my;
+            double rx = Math.max(20, dx > 0 ? fr.right - an[0] : an[0] - fr.left);
+            double ry = Math.max(20, dy > 0 ? fr.bottom - an[1] : an[1] - fr.top);
+            if (Math.abs(dx) > 1e-12) z = Math.min(z, Math.log(rx / Math.abs(dx)) / Math.log(2));
+            if (Math.abs(dy) > 1e-12) z = Math.min(z, Math.log(ry / Math.abs(dy)) / Math.log(2));
+        }
+        aimAt(la, ln, Math.max(6, Math.min(16, z)), sxT, syT);
+    }
     void panBy(float dx, float dy) {
+        if (tilted()) {      // the same finger move covers more ground further up a tipped map
+            float py = (freeTop() + freeBottom()) / 2, px = freeX();
+            float[] f0 = untiltPt(px, py), f1 = untiltPt(px + dx, py + dy);
+            dx = f1[0] - f0[0]; dy = f1[1] - f0[1];
+        }
         float[] u = unturn(dx, dy);
         double x = wx(lng, zoom) + u[0], y = wy(lat, zoom) + u[1];
         lng = tLng = lngOf(x, zoom); lat = tLat = latOf(y, zoom); tZoom = zoom; requestDraw();
@@ -240,6 +321,7 @@ class CarMapRenderer {
     void zoomBy(double dz, float fx, float fy) {
         double nz = Math.max(3, Math.min(18, zoom + dz));
         if (Float.isNaN(fx) || fx < 0) { fx = cx(); fy = cy(); }
+        if (tilted()) { float[] f = untiltPt(fx, fy); fx = f[0]; fy = f[1]; }
         // keep the point under the fingers still
         float[] u = unturn(fx - cx(), fy - cy());
         double gx = wx(lng, zoom) + u[0], gy = wy(lat, zoom) + u[1];
@@ -290,6 +372,11 @@ class CarMapRenderer {
             double d = (((tRot - rot) % 360) + 540) % 360 - 180;
             if (Math.abs(d) > 0.4) { rot = (rot + d * (1 - Math.pow(0.85, dt / 33.0)) + 360) % 360; moving = true; } else rot = tRot;
         }
+        if (tTilt != tilt) {
+            double d = tTilt - tilt;
+            if (Math.abs(d) > 0.3) { tilt += d * (1 - Math.pow(0.85, dt / 33.0)); moving = true; } else tilt = tTilt;
+        }
+        buildTilt();
         long t0 = android.os.SystemClock.uptimeMillis();
         draw();
         long ms = android.os.SystemClock.uptimeMillis() - t0;
@@ -330,6 +417,7 @@ class CarMapRenderer {
         if (layerOff[i]) return;
         int sc = c.save();
         try {
+            if (i <= 3 && tilted()) c.concat(tiltM);
             if (i <= 3 && rot != 0) c.rotate((float) -rot, cx(), cy());
             switch (i) {
                 case 0: drawTiles(c); break;
@@ -352,15 +440,26 @@ class CarMapRenderer {
     void drawNow() { main.removeCallbacks(frameTask); drawQueued = false; frame(); }
 
     private String[] layers() {
-        return satellite ? new String[]{ "World_Imagery", "Reference/World_Transportation" } : new String[]{ "World_Street_Map" };
+        if (base == 2) return new String[]{ "World_Street_Map" };
+        return new String[]{ base == 0 ? "mapbox.satellite" : "World_Imagery", "Reference/World_Transportation" };
     }
     private void drawTiles(Canvas c) {
         int tz = (int) Math.max(2, Math.min(18, Math.round(zoom)));
         double scale = Math.pow(2, zoom - tz);
         double ts = T * scale;
         double ox = wx(lng, tz) * scale - cx(), oy = wy(lat, tz) * scale - cy();   // world px (at zoom) of screen 0,0
-        double R = rot == 0 ? 0 : Math.hypot(Math.max(cx(), w - cx()), Math.max(cy(), h - cy())) + 4;
-        double mnx = rot == 0 ? 0 : cx() - R, mxx = rot == 0 ? w : cx() + R, mny = rot == 0 ? 0 : cy() - R, mxy = rot == 0 ? h : cy() + R;
+        double mnx = 0, mxx = w, mny = 0, mxy = h;
+        if (rot != 0 || tilted()) {
+            mnx = mny = 1e9; mxx = mxy = -1e9;
+            float[][] cs = { { 0, 0 }, { w, 0 }, { 0, h }, { w, h }, { w / 2f, 0 } };
+            for (float[] q : cs) {
+                float[] f = untiltPt(q[0], q[1]); f = unturnPt(f[0], f[1]);
+                mnx = Math.min(mnx, f[0]); mxx = Math.max(mxx, f[0]); mny = Math.min(mny, f[1]); mxy = Math.max(mxy, f[1]);
+            }
+            // never ask for an endless sheet of pictures
+            mnx = Math.max(mnx, cx() - 3.0 * w); mxx = Math.min(mxx, cx() + 3.0 * w);
+            mny = Math.max(mny, cy() - 3.0 * h); mxy = Math.min(mxy, cy() + 3.0 * h);
+        }
         int x0 = (int) Math.floor((ox + mnx) / ts), y0 = (int) Math.floor((oy + mny) / ts);
         int x1 = (int) Math.floor((ox + mxx) / ts), y1 = (int) Math.floor((oy + mxy) / ts);
         int n = 1 << tz;
@@ -379,7 +478,7 @@ class CarMapRenderer {
                         int pz = tz - up, px = wxp >> up, py = ty >> up;
                         Bitmap pb = tile(layer, pz, px, py, miss);
                         if (pb == null) continue;
-                        int span = 1 << up, sub = 256 / span;
+                        int span = 1 << up, sub = Math.max(1, pb.getWidth() / span);
                         int ix = (wxp - (px << up)) * sub, iy = (ty - (py << up)) * sub;
                         c.drawBitmap(pb, new Rect(ix, iy, ix + sub, iy + sub), dst, tp);
                         break;
@@ -410,7 +509,9 @@ class CarMapRenderer {
                 if (f != null && f.length() > 0) { got = BitmapFactory.decodeFile(f.getPath()); if (got != null) f.setLastModified(System.currentTimeMillis()); }
             } catch (Throwable e) {}
             if (got == null) try {
-                HttpURLConnection con = (HttpURLConnection) new URL(ESRI + layer + "/MapServer/tile/" + z + "/" + y + "/" + x).openConnection();
+                String u = layer.startsWith("mapbox.") ? MAPBOX_SAT + z + "/" + x + "/" + y + "@2x.jpg90?access_token=" + MAPBOX_TOKEN
+                                                       : ESRI + layer + "/MapServer/tile/" + z + "/" + y + "/" + x;
+                HttpURLConnection con = (HttpURLConnection) new URL(u).openConnection();
                 con.setConnectTimeout(8000); con.setReadTimeout(12000); con.setUseCaches(true);
                 if (con.getResponseCode() == 200) {
                     ByteArrayOutputStream bo = new ByteArrayOutputStream();
@@ -791,7 +892,7 @@ class CarMapRenderer {
     //  - the bar is drawn under the people, the camera keeps everyone above it, and it turns more
     //    see-through when someone is behind it anyway.
     // Android Auto's own top buttons now hold only "Crew list", so nothing appears twice.
-    boolean multiCrew = false, follow = false, headingUp = false, picks = false;
+    boolean multiCrew = false, follow = false, headingUp = false, picks = false, threeD = false;
     long pausedUntil = 0;
     private final List<RectF> dockRects = new ArrayList<>();
     private final List<String> dockIds = new ArrayList<>();
@@ -854,19 +955,55 @@ class CarMapRenderer {
         long now = System.currentTimeMillis();
         boolean recentPress = now - pressedAt < 250;
 
-        // ── buttons (right): icon over label ──
-        // 1.5.13: no Center button ("I don't know what the center button does", Jace). After you drag
-        // the map, the lit camera button says "Back to ..." in white; tap it to snap back.
+        // ── closest: who, how far, which way (worked out first: its width sets the layout) ──
+        Person me = null; for (Person p : people) if (p.me) me = p;
+        Object[] best = null; double bd = Double.MAX_VALUE;
+        if (me != null) for (int pass = 0; pass < 2 && best == null; pass++) {
+            for (Object[] o : lastCand) {
+                if (pass == 0 && !(Boolean) o[3]) continue;
+                double d = metres(me.lat, me.lng, (Double) o[1], (Double) o[2]);
+                if (d < bd) { bd = d; best = o; }
+            }
+        }
+        // 1.5.14: "Bottom tool bar proportions are weird" (Jace, 2026-11-29): a wide empty middle and
+        // small buttons squeezed to the right. The crew and Closest blocks now take only the room
+        // their words need, and the buttons share everything else (icon beside the word when wide).
+        int live = 0, quiet = 0;
+        for (Person p : people) { if (p.stale) quiet++; else live++; }
+        String cn = crewName == null || crewName.isEmpty() ? "Crew" : crewName;
+        String lv = live + " live", qt = quiet > 0 ? " · " + quiet + " quiet" : "";
+        text.setFakeBoldText(true);
+        text.setTextSize(15 * k); float needCrew = text.measureText(cn) + (multiCrew ? 16 * k : 0);
+        text.setTextSize(13.5f * k); needCrew = Math.max(needCrew, text.measureText(lv + qt));
+        needCrew = Math.min(200 * k, needCrew + 22 * k);
+        float needClose = 0;
+        String bestName = null, bestDist = null;
+        if (best != null) {
+            double mi = bd / 1609.34;
+            String dist = mi < 0.2 ? Math.round(bd * 3.28084) + " ft" : mi < 10 ? String.format(Locale.US, "%.1f mi", mi) : Math.round(mi) + " mi";
+            double br0 = Math.toDegrees(Math.atan2(((Double) best[2] - me.lng) * Math.cos(Math.toRadians(me.lat)), (Double) best[1] - me.lat));
+            if (br0 < 0) br0 += 360;
+            String[] dn = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
+            bestName = (String) best[0]; bestDist = dist + " " + dn[(int) Math.round(br0 / 45) % 8];
+            text.setTextSize(15 * k); float a1 = text.measureText(bestName);
+            text.setTextSize(14 * k); float a2 = text.measureText(bestDist);
+            needClose = Math.min(220 * k, Math.max(a1, a2) + 46 * k);
+        }
+        text.setFakeBoldText(false);
+
         boolean paused = now < pausedUntil;
         String[] ids = { "mode", "follow", "orient", "style" };
         String[] lbls = { paused && !follow ? (picks ? "Back to picks" : "Back to all") : (picks ? "My picks" : "Everyone"),
                           paused && follow ? "Back to me" : "Follow me",
-                          headingUp ? "Heading up" : "North up", satellite ? "Satellite" : "Road map" };
+                          threeD ? "3D view" : headingUp ? "Heading up" : "North up",
+                          base == 0 ? "Satellite 1" : base == 1 ? "Satellite 2" : "Road map" };
         int[] cols = { 0xFF4FC3F7, GOLD, 0xFFBA8CFF, 0xFF66BB6A };
-        boolean[] on = { !follow, follow, headingUp, true };
+        boolean[] on = { true, follow, headingUp || threeD, true };
         boolean[] back = { paused && !follow, paused && follow, false, false };
-        int nb = ids.length; float gap = 5 * k, pad = 8 * k;
-        float bw = Math.max(64 * k, Math.min(92 * k, (bar.width() * 0.58f - gap * (nb - 1)) / nb));
+        int nb = ids.length; float gap = 6 * k, pad = 8 * k;
+        float infoNeed = 14 * k + needCrew + (needClose > 0 ? 12 * k + needClose : 0) + 14 * k;
+        float bw = Math.max(64 * k, Math.min(200 * k, (bar.width() - infoNeed - pad - gap * (nb - 1)) / nb));
+        boolean wide = bw >= 118 * k;
         float bx = bar.right - pad - nb * bw - (nb - 1) * gap;
         for (int i = 0; i < nb; i++) {
             RectF b = new RectF(bx, bar.top + 7 * k, bx + bw, bar.bottom - 7 * k);
@@ -876,12 +1013,22 @@ class CarMapRenderer {
             c.drawRoundRect(b, 12 * k, 12 * k, fill);
             ring.setColor(back[i] ? Color.WHITE : (cc & 0x00FFFFFF) | (on[i] ? 0xFF000000 : 0x99000000)); ring.setStrokeWidth((back[i] ? 3f : on[i] ? 2.2f : 1.4f) * k);
             c.drawRoundRect(b, 12 * k, 12 * k, ring);
-            drawDockIcon(c, ids[i], b.centerX(), b.top + 16 * k, cc);
-            text.setTextAlign(Paint.Align.CENTER);
             text.setFakeBoldText(true); text.setColor(Color.WHITE);
-            float sz = 13 * k; text.setTextSize(sz);
-            while (text.measureText(lbls[i]) > bw - 8 * k && sz > 9.5f * k) { sz -= 0.5f * k; text.setTextSize(sz); }
-            c.drawText(lbls[i], b.centerX(), b.bottom - 7 * k, text);
+            if (wide) {          // icon on the left, the word beside it, both centred together
+                float sz = 16 * k; text.setTextSize(sz);
+                float room = bw - 44 * k;
+                while (text.measureText(lbls[i]) > room && sz > 11 * k) { sz -= 0.5f * k; text.setTextSize(sz); }
+                float tw = Math.min(room, text.measureText(lbls[i])), gx = b.centerX() - (tw + 30 * k) / 2;
+                drawDockIcon(c, ids[i], gx + 11 * k, b.centerY(), cc);
+                text.setTextAlign(Paint.Align.LEFT);
+                c.drawText(lbls[i], gx + 30 * k, b.centerY() + sz * 0.36f, text);
+            } else {
+                drawDockIcon(c, ids[i], b.centerX(), b.top + 16 * k, cc);
+                text.setTextAlign(Paint.Align.CENTER);
+                float sz = 13 * k; text.setTextSize(sz);
+                while (text.measureText(lbls[i]) > bw - 8 * k && sz > 9.5f * k) { sz -= 0.5f * k; text.setTextSize(sz); }
+                c.drawText(lbls[i], b.centerX(), b.bottom - 7 * k, text);
+            }
             text.setFakeBoldText(false); text.setTextAlign(Paint.Align.LEFT);
             dockRects.add(b); dockIds.add(ids[i]);
             bx += bw + gap;
@@ -892,22 +1039,10 @@ class CarMapRenderer {
         line.setStyle(Paint.Style.STROKE); line.setStrokeWidth(1.5f * k); line.setColor(0x55FFFFFF);
         c.drawLine(infoR + 5 * k, bar.top + 12 * k, infoR + 5 * k, bar.bottom - 12 * k, line);
 
-        // ── closest: who, how far, which way ──
-        Person me = null; for (Person p : people) if (p.me) me = p;
-        Object[] best = null; double bd = Double.MAX_VALUE;
-        if (me != null) for (int pass = 0; pass < 2 && best == null; pass++) {
-            for (Object[] o : lastCand) {
-                if (pass == 0 && !(Boolean) o[3]) continue;
-                double d = metres(me.lat, me.lng, (Double) o[1], (Double) o[2]);
-                if (d < bd) { bd = d; best = o; }
-            }
-        }
-        float infoW = infoR - infoL;
-        float crewR = best != null ? infoL + infoW * 0.5f : infoR;
+        float crewR = best != null ? Math.min(infoL + needCrew, infoR - needClose - 12 * k) : infoR;
+        if (best != null && infoR - infoL > needCrew + needClose + 12 * k) crewR = infoL + needCrew + Math.max(0, (infoR - infoL - needCrew - needClose - 12 * k) * 0.3f);
 
         // ── crew (left): live dot, name, live / quiet; tap to switch crews ──
-        int live = 0, quiet = 0;
-        for (Person p : people) { if (p.stale) quiet++; else live++; }
         RectF crewBox = new RectF(bar.left + 4 * k, bar.top + 5 * k, crewR, bar.bottom - 5 * k);
         if (multiCrew) {
             boolean down = recentPress && "crew".equals(pressedId);
@@ -915,7 +1050,6 @@ class CarMapRenderer {
             dockRects.add(crewBox); dockIds.add("crew");
         }
         fill.setColor(live > 0 ? 0xFF5DCB6A : 0xFF7D8590); c.drawCircle(infoL + 5 * k, mid - 9 * k, 5.5f * k, fill);
-        String cn = crewName == null || crewName.isEmpty() ? "Crew" : crewName;
         float tx = infoL + 16 * k, room = crewR - tx - 6 * k;
         float nw = fitText(c, cn, tx, mid - 3.5f * k, 15 * k, room - (multiCrew ? 14 * k : 0), Color.WHITE, true);
         if (multiCrew) {      // small down-arrow: this opens a list
@@ -923,7 +1057,6 @@ class CarMapRenderer {
             path.reset(); path.moveTo(ax - 4.5f * k, ay - 2.5f * k); path.lineTo(ax + 4.5f * k, ay - 2.5f * k); path.lineTo(ax, ay + 3 * k); path.close();
             fill.setColor(0xFFFFD54A); c.drawPath(path, fill);
         }
-        String lv = live + " live", qt = quiet > 0 ? " · " + quiet + " quiet" : "";
         text.setTextSize(13.5f * k); text.setFakeBoldText(true);
         float s2 = 13.5f * k;
         while (text.measureText(lv + qt) > crewR - infoL - 6 * k && s2 > 10 * k) { s2 -= 0.5f * k; text.setTextSize(s2); }
@@ -933,12 +1066,8 @@ class CarMapRenderer {
 
         if (best != null) {
             line.setColor(0x40FFFFFF); c.drawLine(crewR, bar.top + 14 * k, crewR, bar.bottom - 14 * k, line);
-            double mi = bd / 1609.34;
-            String dist = mi < 0.2 ? Math.round(bd * 3.28084) + " ft" : mi < 10 ? String.format(Locale.US, "%.1f mi", mi) : Math.round(mi) + " mi";
             double br = Math.toDegrees(Math.atan2(((Double) best[2] - me.lng) * Math.cos(Math.toRadians(me.lat)), (Double) best[1] - me.lat));
             if (br < 0) br += 360;
-            String[] dn = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
-            String dir = dn[(int) Math.round(br / 45) % 8];
             // compass disc with an arrow pointing the way to them, turned with the map
             float cr = 14 * k, ccx = crewR + 8 * k + cr, ccy = mid;
             fill.setColor(0xFF233041); c.drawCircle(ccx, ccy, cr, fill);
@@ -953,8 +1082,8 @@ class CarMapRenderer {
             path.close();
             fill.setColor(0xFFFFD54A); c.drawPath(path, fill);
             float t2 = ccx + cr + 8 * k, r2 = infoR - t2 - 2 * k;
-            fitText(c, (String) best[0], t2, mid - 3.5f * k, 15 * k, r2, Color.WHITE, true);
-            fitText(c, dist + " " + dir, t2, mid + 17 * k, 14 * k, r2, 0xFFFFD54A, true);
+            fitText(c, bestName, t2, mid - 3.5f * k, 15 * k, r2, Color.WHITE, true);
+            fitText(c, bestDist, t2, mid + 17 * k, 14 * k, r2, 0xFFFFD54A, true);
         }
         c.restore();
         text.setTextAlign(al); text.setColor(col);
@@ -970,7 +1099,14 @@ class CarMapRenderer {
                 path.reset();
                 path.moveTo(x, y - 9 * k); path.lineTo(x + 7.5f * k, y + 8 * k); path.lineTo(x, y + 4 * k); path.lineTo(x - 7.5f * k, y + 8 * k); path.close();
                 c.drawPath(path, fill); break;
-            case "orient":   // compass needle with N
+            case "orient":   // compass needle; in 3D a tipped grid
+                if (threeD) {
+                    path.reset();
+                    path.moveTo(x - 5 * k, y - 8 * k); path.lineTo(x + 5 * k, y - 8 * k); path.lineTo(x + 11 * k, y + 8 * k); path.lineTo(x - 11 * k, y + 8 * k); path.close();
+                    ring.setStrokeWidth(1.8f * k); c.drawPath(path, ring);
+                    c.drawLine(x, y - 8 * k, x, y + 8 * k, ring); c.drawLine(x - 8 * k, y, x + 8 * k, y, ring);
+                    break;
+                }
                 path.reset();
                 path.moveTo(x, y - 9 * k); path.lineTo(x + 4.5f * k, y); path.lineTo(x - 4.5f * k, y); path.close();
                 c.drawPath(path, fill);

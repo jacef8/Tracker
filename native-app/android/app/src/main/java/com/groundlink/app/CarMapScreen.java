@@ -62,6 +62,7 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
     // 1.5.12: Follow me and Heading up are their own buttons now. heading = the truck's last
     // direction of travel from this phone's GPS (degrees), -1 until it has moved.
     private boolean follow = false, headingUp = false, loggedTap = false;
+    private int orient = 0;     // 1.5.14: 0 North up, 1 Heading up, 2 3D view (heading up, tipped back)
     private double heading = -1;
     private long pausedUntil = 0;
     private boolean running = false, fetching = false;
@@ -75,8 +76,10 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         mode = sp.getInt("mode", MODE_ALL);
         if (mode == MODE_ME) { mode = MODE_ALL; follow = true; }       // the old "Me" camera = Follow me
         follow = sp.getBoolean("follow", follow);
-        headingUp = sp.getBoolean("hdg", false);
-        map.satellite = sp.getBoolean("sat", true);
+        orient = sp.getInt("orient", sp.getBoolean("hdg", false) ? 1 : 0);
+        headingUp = orient >= 1;
+        map.tTilt = map.tilt = orient == 2 ? TILT : 0;
+        map.base = sp.getInt("base", sp.getBoolean("sat", true) ? 0 : 2);
         map.onFrame = this::frameCam;
     }
 
@@ -141,6 +144,10 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         if (prev != null && prev.fx == fx) { CarMapRenderer.copyMotion(prev, p); return; }
         double la = p.lat, ln = p.lng;
         p.fLat = la; p.fLng = ln; p.fx = fx; p.fixAt = Math.min(fixAt, now); p.vLat = p.vLng = 0; p.corrAt = 0;
+        if (prev != null) {     // 1.5.14: this person's usual gap between reports
+            long gap = prev.fx > 0 ? fx - prev.fx : 0;
+            p.cad = gap >= 1000 && gap <= 60000 ? (prev.cad > 0 ? (long) (0.7 * prev.cad + 0.3 * gap) : gap) : prev.cad;
+        }
         if (prev != null && !p.stale && mph >= 3 && prev.fx > 0 && fx - prev.fx >= 1000 && fx - prev.fx <= 60000) {
             double cos = Math.cos(Math.toRadians(la));
             double n = (la - prev.fLat) * 111320.0, e = (ln - prev.fLng) * 111320.0 * cos, d = Math.hypot(n, e);
@@ -218,7 +225,7 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
     private void syncDock() {
         JSONArray crews = cfg().optJSONArray("crews");
         map.multiCrew = crews != null && crews.length() > 1;
-        map.picks = mode == MODE_PICKS; map.follow = follow; map.headingUp = headingUp;
+        map.picks = mode == MODE_PICKS; map.follow = follow; map.headingUp = headingUp; map.threeD = orient == 2;
         map.pausedUntil = pausedUntil;
         map.requestDraw();
     }
@@ -226,10 +233,10 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
     /** Everyone <-> My picks. While Follow me is on, the first tap just turns it off. */
     private void cycleMode() {
         if (!follow && System.currentTimeMillis() < pausedUntil) { resume(mode == MODE_PICKS ? "Back to your picks" : "Back to everyone"); return; }
-        if (follow) follow = false; else mode = mode == MODE_PICKS ? MODE_ALL : MODE_PICKS;
+        mode = mode == MODE_PICKS ? MODE_ALL : MODE_PICKS;
         prefs().edit().putInt("mode", mode).putBoolean("follow", follow).apply();
         pausedUntil = 0; warnedNoPicks = false;
-        toast(mode == MODE_PICKS ? "Following your picks" : "Following everyone");
+        toast(mode == MODE_PICKS ? (follow ? "Zoomed to fit your picks" : "Following your picks") : (follow ? "Zoomed to fit everyone" : "Following everyone"));
         syncDock(); aimCamera();
     }
     private void toggleFollow() {
@@ -237,19 +244,25 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         follow = !follow;
         prefs().edit().putBoolean("follow", follow).apply();
         pausedUntil = 0;
-        toast(follow ? "Following you" : mode == MODE_PICKS ? "Following your picks" : "Following everyone");
+        toast(follow ? (mode == MODE_PICKS ? "Following you, zoomed to fit your picks" : "Following you, zoomed to fit everyone") : mode == MODE_PICKS ? "Following your picks" : "Following everyone");
         syncDock(); aimCamera();
     }
+    static final double TILT = 38;
+    /** North up -> Heading up -> 3D view -> North up. */
     private void toggleOrient() {
-        headingUp = !headingUp;
-        prefs().edit().putBoolean("hdg", headingUp).apply();
-        toast(!headingUp ? "North up" : heading >= 0 ? "Heading up" : "Heading up: turns once the truck is moving");
+        orient = (orient + 1) % 3;
+        headingUp = orient >= 1;
+        prefs().edit().putInt("orient", orient).apply();
+        toast(orient == 0 ? "North up" : orient == 2 ? "3D view" : heading >= 0 ? "Heading up" : "Heading up: turns once the truck is moving");
         map.tRot = headingUp && heading >= 0 ? heading : 0;
-        syncDock();
+        map.tTilt = orient == 2 ? TILT : 0;
+        syncDock(); aimCamera();
     }
+    /** Satellite 1 (Mapbox) -> Satellite 2 (Esri) -> Road map. */
     private void toggleStyle() {
-        map.satellite = !map.satellite;
-        prefs().edit().putBoolean("sat", map.satellite).apply();
+        map.base = (map.base + 1) % 3;
+        prefs().edit().putInt("base", map.base).apply();
+        toast(map.base == 0 ? "Satellite 1" : map.base == 1 ? "Satellite 2" : "Road map");
         syncDock();
     }
     /** After a drag: the lit camera button snaps the map back. */
@@ -555,14 +568,6 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         if (ps.isEmpty()) return;
         CarMapRenderer.Person me = null;
         for (CarMapRenderer.Person p : ps) if (p.me) me = p;
-        if (follow) {
-            // You sit in the middle of the open map; a bit lower with Heading up, to see more ahead.
-            if (me != null) {
-                float top = map.freeTop(), bot = map.freeBottom();
-                map.aimAt(me.lat, me.lng, map.hasCamera() ? Math.max(map.tZoom, 13) : 15, map.freeX(), top + (bot - top) * (headingUp ? 0.62f : 0.5f));
-            }
-            return;
-        }
         List<double[]> pts = new ArrayList<>();
         if (mode == MODE_PICKS) {
             Set<String> picks = new HashSet<>();
@@ -586,6 +591,15 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
                 aLat = la.get(la.size() / 2); aLng = ln.get(ln.size() / 2);
             }
             for (CarMapRenderer.Person p : ps) if (miles(aLat, aLng, p.lat, p.lng) <= 100) pts.add(new double[]{ p.lat, p.lng });
+        }
+        if (follow && me != null) {
+            // 1.5.14: you stay put on screen (lower with Heading up / 3D, to see more ahead) and the
+            // map zooms itself so the group fits around you.
+            List<double[]> others = new ArrayList<>();
+            for (CarMapRenderer.Person p : ps) if (!p.me && !p.stale) for (double[] q : pts) if (q[0] == p.lat && q[1] == p.lng) { others.add(q); break; }
+            float top = map.freeTop(), bot = map.freeBottom();
+            map.followFit(me.lat, me.lng, others, map.freeX(), top + (bot - top) * (orient == 2 ? 0.72f : headingUp ? 0.62f : 0.5f));
+            return;
         }
         map.fit(pts);
     }
