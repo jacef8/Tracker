@@ -1011,30 +1011,11 @@ class CarMapRenderer {
         boolean recentPress = now - pressedAt < 250;
         float gap = 8 * k, cy = bar.centerY();
 
-        // what goes in Closest
-        Person me = null; for (Person p : people) if (p.me) me = p;
-        Object[] best = null; double bd = Double.MAX_VALUE;
-        if (me != null) for (int pass = 0; pass < 2 && best == null; pass++)
-            for (Object[] o : lastCand) {
-                if (pass == 0 && !(Boolean) o[3]) continue;
-                double d = metres(me.lat, me.lng, (Double) o[1], (Double) o[2]);
-                if (d < bd) { bd = d; best = o; }
-            }
-        String bestName = null, bestWay = null;
-        if (best != null) {
-            double mi = bd / 1609.34;
-            String dist = mi < 0.2 ? Math.round(bd * 3.28084) + " ft" : mi < 10 ? String.format(Locale.US, "%.1f mi", mi) : Math.round(mi) + " mi";
-            double br = Math.toDegrees(Math.atan2(((Double) best[2] - me.lng) * Math.cos(Math.toRadians(me.lat)), (Double) best[1] - me.lat));
-            if (br < 0) br += 360;
-            bestName = (String) best[0]; bestWay = dist + " · " + relWay(br);
-        }
-
-        // widths: crew block, tools, Closest (dropped first when room is short), switch gets the rest
+        // widths: crew block, tools, and the switch gets the rest. 1.5.16: no Closest block
+        // ("i dont need the closest to section", Jace 2026-12-07).
         float crewW = Math.min(230 * k, Math.max(170 * k, bar.width() * 0.22f));
         float toolW = 2 * 66 * k + 3 * 6 * k;
-        float closeW = bestName != null ? Math.min(190 * k, Math.max(140 * k, bar.width() * 0.16f)) : 0;
-        float segW = bar.width() - crewW - toolW - (closeW > 0 ? closeW + gap : 0) - 2 * gap;
-        if (segW < 330 * k && closeW > 0) { segW += closeW + gap; closeW = 0; }
+        float segW = bar.width() - crewW - toolW - 2 * gap;
         float x = bar.left;
 
         // ── crew block ──
@@ -1095,18 +1076,6 @@ class CarMapRenderer {
             }
             text.setFakeBoldText(false);
             dockRects.add(b); dockIds.add(sid[i]);
-        }
-
-        // ── Closest ──
-        if (closeW > 0) {
-            RectF cr = new RectF(x, bar.top, x + closeW, bar.bottom); x = cr.right + gap;
-            pod(c, cr, P_BG, P_LINE, 1.5f);
-            float l = cr.left + 14 * k, rw = cr.width() - 28 * k;
-            text.setLetterSpacing(0.12f);
-            fitText(c, "CLOSEST", l, cy - 13 * k, 10 * k, rw, P_GOLDTXT, true);
-            text.setLetterSpacing(0f);
-            fitText(c, bestName, l, cy + 4 * k, 16 * k, rw, Color.WHITE, true);
-            fitText(c, bestWay, l, cy + 20 * k, 13 * k, rw, 0xDDFFFFFF, true);
         }
 
         // ── View + Map ──
