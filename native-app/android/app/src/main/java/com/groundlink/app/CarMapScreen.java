@@ -41,9 +41,11 @@ import java.util.concurrent.Executors;
  * The truck-screen crew map (Android 1.5.0, 2026-11-25; Jace: "my biggest want is to be able to see
  * the other crew members on the screen while I'm driving").
  *
- * Camera modes, cycled by the top button: Everyone (fit the crew, leaving out anyone 100+ miles
- * away), My picks (the people picked on the phone with Follow my picks), Me (keep the truck in the
- * middle). Dragging or pinching the map, or the zoom buttons, pause the auto camera for 30 s.
+ * Camera (1.5.15): one switch in the toolbar, Everyone / My picks / Follow me. Everyone and My
+ * picks centre on the middle of the group (anyone 100+ miles away left out); Follow me keeps the
+ * truck on screen, close in. The zoom buttons on the right: AUTO (gold) = the map zooms itself;
+ * + / - = it keeps your zoom until AUTO is tapped. Dragging the map stops the camera until one of
+ * the switch buttons or AUTO is tapped (no more 30-second snap-back).
  * Positions come from the server every 2 s with this phone's car key for the crew; the truck's own
  * dot comes straight from this phone's GPS once a second (1.5.6), and every dot glides between fixes.
  */
@@ -63,8 +65,11 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
     // direction of travel from this phone's GPS (degrees), -1 until it has moved.
     private boolean follow = false, headingUp = false, loggedTap = false;
     private int orient = 0;     // 1.5.14: 0 North up, 1 Heading up, 2 3D view (heading up, tipped back)
-    private double heading = -1;
+    private double heading = -1, speedMph = 0;
     private long pausedUntil = 0;
+    /** 1.5.15: true = the map picks the zoom; false = it keeps manualZ (set with + / -). */
+    private boolean autoZoom = true;
+    private double manualZ = 14;
     private boolean running = false, fetching = false;
     private String crewKey = "", crewName = "";
     private boolean warnedNoKey = false, warnedNoPicks = false;
@@ -117,6 +122,8 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
     private void onMyLocation(android.location.Location loc) {
         if (loc == null || (loc.hasAccuracy() && loc.getAccuracy() > 60)) return;
         if (loc.hasBearing() && loc.hasSpeed() && loc.getSpeed() > 2.0f) heading = loc.getBearing();
+        speedMph = loc.hasSpeed() ? loc.getSpeed() * 2.23694 : 0;
+        map.myHeading = speedMph > 3 && heading >= 0 ? heading : -1;
         long now = System.currentTimeMillis();
         CarMapRenderer.Person m = new CarMapRenderer.Person();
         m.fLat = loc.getLatitude(); m.fLng = loc.getLongitude(); m.fx = now; m.fixAt = now;
@@ -215,8 +222,6 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
             .build();
         ActionStrip mapStrip = new ActionStrip.Builder()
             .addAction(Action.PAN)
-            .addAction(new Action.Builder().setIcon(icon(R.drawable.ic_car_zoom_in)).setOnClickListener(() -> userZoom(1)).build())
-            .addAction(new Action.Builder().setIcon(icon(R.drawable.ic_car_zoom_out)).setOnClickListener(() -> userZoom(-1)).build())
             .build();
         return new NavigationTemplate.Builder().setActionStrip(top).setMapActionStrip(mapStrip).build();
     }
@@ -226,27 +231,32 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         JSONArray crews = cfg().optJSONArray("crews");
         map.multiCrew = crews != null && crews.length() > 1;
         map.picks = mode == MODE_PICKS; map.follow = follow; map.headingUp = headingUp; map.threeD = orient == 2;
-        map.pausedUntil = pausedUntil;
+        map.pausedUntil = pausedUntil; map.autoZoom = autoZoom;
         map.requestDraw();
     }
     private void toast(String t) { CarToast.makeText(getCarContext(), t, CarToast.LENGTH_SHORT).show(); }
-    /** Everyone <-> My picks. While Follow me is on, the first tap just turns it off. */
-    private void cycleMode() {
-        if (!follow && System.currentTimeMillis() < pausedUntil) { resume(mode == MODE_PICKS ? "Back to your picks" : "Back to everyone"); return; }
-        mode = mode == MODE_PICKS ? MODE_ALL : MODE_PICKS;
+    /** 1.5.15: the Everyone / My picks / Follow me switch. Tapping the one that is already on
+     *  after a drag brings the camera back. A new view starts on AUTO zoom. */
+    private void setView(int v) {
+        int cur = follow ? 2 : mode == MODE_PICKS ? 1 : 0;
+        if (v == cur) {
+            if (System.currentTimeMillis() < pausedUntil) resume(v == 2 ? "Back to you" : v == 1 ? "Back to your picks" : "Back to everyone");
+            return;
+        }
+        follow = v == 2;
+        if (v != 2) mode = v == 1 ? MODE_PICKS : MODE_ALL;
         prefs().edit().putInt("mode", mode).putBoolean("follow", follow).apply();
-        pausedUntil = 0; warnedNoPicks = false;
-        toast(mode == MODE_PICKS ? (follow ? "Zoomed to fit your picks" : "Following your picks") : (follow ? "Zoomed to fit everyone" : "Following everyone"));
+        pausedUntil = 0; warnedNoPicks = false; autoZoom = true;
         syncDock(); aimCamera();
     }
-    private void toggleFollow() {
-        if (follow && System.currentTimeMillis() < pausedUntil) { resume("Back to you"); return; }
-        follow = !follow;
-        prefs().edit().putBoolean("follow", follow).apply();
-        pausedUntil = 0;
-        toast(follow ? (mode == MODE_PICKS ? "Following you, zoomed to fit your picks" : "Following you, zoomed to fit everyone") : mode == MODE_PICKS ? "Following your picks" : "Following everyone");
-        syncDock(); aimCamera();
+    /** + / - on the map: glide one step and keep that zoom until AUTO. */
+    private void railZoom(int dir) {
+        manualZ = Math.max(3, Math.min(18, Math.round((autoZoom ? map.tZoom : manualZ) * 2) / 2.0 + dir));
+        autoZoom = false;
+        if (System.currentTimeMillis() < pausedUntil) map.zoomTo(manualZ); else aimCamera();
+        syncDock();
     }
+    private void autoOn() { autoZoom = true; pausedUntil = 0; syncDock(); aimCamera(); }
     static final double TILT = 38;
     /** North up -> Heading up -> 3D view -> North up. */
     private void toggleOrient() {
@@ -266,8 +276,7 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         syncDock();
     }
     /** After a drag: the lit camera button snaps the map back. */
-    private void resume(String msg) { pausedUntil = 0; map.pausedUntil = 0; toast(msg); aimCamera(); }
-    private void userZoom(int dir) { pausedUntil = System.currentTimeMillis() + PAUSE_MS; map.zoomBy(dir, Float.NaN, Float.NaN); }
+    private void resume(String msg) { pausedUntil = 0; map.pausedUntil = 0; toast(msg); syncDock(); aimCamera(); }
 
     // ── surface ──
     @Override public void onSurfaceAvailable(@NonNull SurfaceContainer s) {
@@ -280,11 +289,16 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
     @Override public void onSurfaceDestroyed(@NonNull SurfaceContainer s) { map.clearSurface(); }
     @Override public void onVisibleAreaChanged(@NonNull Rect r) { map.visible.set(r); map.requestDraw(); }
     @Override public void onStableAreaChanged(@NonNull Rect r) { map.stable.set(r); aimCamera(); }
-    @Override public void onScroll(float dx, float dy) { pausedUntil = System.currentTimeMillis() + PAUSE_MS; map.panBy(dx, dy); }
-    @Override public void onFling(float vx, float vy) { pausedUntil = System.currentTimeMillis() + PAUSE_MS; }
+    @Override public void onScroll(float dx, float dy) {
+        if (map.picker != null) return;
+        if (pausedUntil != Long.MAX_VALUE) { pausedUntil = Long.MAX_VALUE; syncDock(); }
+        map.panBy(dx, dy);
+    }
+    @Override public void onFling(float vx, float vy) { }
     @Override public void onScale(float fx, float fy, float f) {
-        pausedUntil = System.currentTimeMillis() + PAUSE_MS;
-        if (f > 0) map.zoomBy(Math.log(f) / Math.log(2), fx, fy);
+        if (map.picker != null || f <= 0) return;
+        map.zoomBy(Math.log(f) / Math.log(2), fx, fy);
+        manualZ = map.zoom; if (autoZoom) { autoZoom = false; syncDock(); }
     }
     @Override public void onClick(float x, float y) {
         String b = map.dockHit(x, y);
@@ -292,11 +306,23 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
             if (!loggedTap) { loggedTap = true; CarLog.step("toolbar tap " + b); }
             switch (b) {
                 case "crew": openCrews(); break;
-                case "mode": cycleMode(); break;
-                case "follow": toggleFollow(); break;
+                case "all": setView(0); break;
+                case "picks": setView(1); break;
+                case "me": setView(2); break;
                 case "orient": toggleOrient(); break;
                 case "style": toggleStyle(); break;
-                default: break;
+                case "zin": railZoom(1); break;
+                case "zout": railZoom(-1); break;
+                case "auto": autoOn(); break;
+                case "pk_close": map.picker = null; break;
+                case "pk_none": break;
+                default:
+                    if (b.startsWith("pk:")) {
+                        String k = b.substring(3); map.picker = null;
+                        JSONObject c = cfg();
+                        if (!k.equals(activeCrew(c))) pickCrew(k, c.optString("cur", ""));
+                    }
+                    break;
             }
             map.drawNow();
             return;
@@ -352,22 +378,89 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         if (!ov.isEmpty() && !base.equals(phone)) { sp.edit().remove("car_cur").remove("car_cur_base").apply(); ov = ""; }
         return ov.isEmpty() ? phone : ov;
     }
+    /** 1.5.15: big cards drawn on the map ("the crew picker is very plain"). The crew on screen is
+     *  filled in right away; the others are asked for once each, in the background. */
     private void openCrews() {
-        JSONObject c = cfg();
-        JSONArray crews = c.optJSONArray("crews"); if (crews == null) return;
+        final JSONObject c = cfg();
+        JSONArray crews = c.optJSONArray("crews"); if (crews == null || crews.length() == 0) return;
         String cur = activeCrew(c);
-        androidx.car.app.model.ItemList.Builder lb = new androidx.car.app.model.ItemList.Builder();
+        final String uid = c.optString("uid", ""), site = c.optString("site", CarChat.SITE);
+        final List<CarMapRenderer.CrewCard> cards = new ArrayList<>();
+        final CarMapRenderer.Person me = meOf();
         for (int i = 0; i < crews.length() && i < 6; i++) {
             JSONObject cr = crews.optJSONObject(i); if (cr == null) continue;
-            final String k = cr.optString("k"), n = cr.optString("n", k);
-            lb.addItem(new androidx.car.app.model.Row.Builder().setTitle(n + (k.equals(cur) ? "  (showing)" : ""))
-                .setOnClickListener(() -> { pickCrew(k, c.optString("cur", "")); getScreenManager().pop(); }).build());
-        }
-        getScreenManager().push(new Screen(getCarContext()) {
-            @NonNull @Override public Template onGetTemplate() {
-                return new androidx.car.app.model.ListTemplate.Builder().setTitle("Crews").setHeaderAction(Action.BACK).setSingleList(lb.build()).build();
+            final CarMapRenderer.CrewCard cc = new CarMapRenderer.CrewCard();
+            cc.key = cr.optString("k"); cc.name = cr.optString("n", cc.key); cc.cur = cc.key.equals(cur);
+            if (cc.key.isEmpty()) continue;
+            if (cc.cur) {
+                Map<String, Long> ages = new HashMap<>();
+                fillCard(cc, map.people, me, ages);
+            } else {
+                final String tok = cr.optString("tok", "");
+                if (tok.isEmpty() || uid.isEmpty()) { cc.loading = false; cc.failed = true; }
+                else new Thread(() -> {
+                    JSONObject res = null;
+                    try {
+                        JSONObject body = new JSONObject().put("group", cc.key).put("uid", uid).put("tok", tok);
+                        HttpURLConnection con = (HttpURLConnection) new URL(site + "/api/car/crew").openConnection();
+                        con.setRequestMethod("POST"); con.setDoOutput(true);
+                        con.setConnectTimeout(8000); con.setReadTimeout(10000);
+                        con.setRequestProperty("Content-Type", "application/json");
+                        try (OutputStream os = con.getOutputStream()) { os.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
+                        if (con.getResponseCode() == 200) {
+                            java.io.InputStream in = con.getInputStream();
+                            byte[] buf = new byte[8192]; java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(); int n;
+                            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                            res = new JSONObject(bo.toString("UTF-8"));
+                        }
+                        con.disconnect();
+                    } catch (Exception e) { Log.w(TAG, "picker fetch failed: " + e); }
+                    final JSONObject fr = res;
+                    main.post(() -> {
+                        try {
+                            JSONArray arr = fr != null && fr.optBoolean("ok") ? fr.optJSONArray("people") : null;
+                            if (arr == null) { cc.loading = false; cc.failed = true; }
+                            else {
+                                long now = fr.optLong("now", System.currentTimeMillis());
+                                List<CarMapRenderer.Person> ps = new ArrayList<>(); Map<String, Long> ages = new HashMap<>();
+                                for (int j = 0; j < arr.length(); j++) {
+                                    JSONObject u = arr.optJSONObject(j); if (u == null) continue;
+                                    CarMapRenderer.Person p = new CarMapRenderer.Person();
+                                    p.uid = u.optString("u"); p.me = u.optInt("me") == 1; p.name = u.optString("n");
+                                    p.lat = u.optDouble("lat"); p.lng = u.optDouble("lng"); p.color = color(u.optString("c"), p.uid);
+                                    long age = now - u.optLong("ts"); p.stale = age > 30 * 60000L; ages.put(p.uid, age);
+                                    ps.add(p);
+                                }
+                                fillCard(cc, ps, me, ages);
+                            }
+                        } catch (Throwable t) { cc.loading = false; cc.failed = true; }
+                        map.requestDraw();
+                    });
+                }).start();
             }
-        });
+            cards.add(cc);
+        }
+        map.picker = cards;
+        map.drawNow();
+    }
+    /** Counts, faces (people moving first) and "Closest: X, 0.6 mi" or "Last seen 2 days ago". */
+    private void fillCard(CarMapRenderer.CrewCard cc, List<CarMapRenderer.Person> ps, CarMapRenderer.Person me, Map<String, Long> ages) {
+        cc.live = 0; cc.quiet = 0; cc.faces = new ArrayList<>();
+        List<CarMapRenderer.Person> quiet = new ArrayList<>();
+        CarMapRenderer.Person best = null; double bd = Double.MAX_VALUE; long newest = Long.MAX_VALUE;
+        for (CarMapRenderer.Person p : ps) {
+            if (p.stale) { cc.quiet++; quiet.add(p); } else { cc.live++; if (!p.me) cc.faces.add(p); }
+            Long ag = ages.get(p.uid); if (ag != null && !p.me) newest = Math.min(newest, ag);
+            if (!p.stale && !p.me && me != null) { double d = miles(me.lat, me.lng, p.lat, p.lng); if (d < bd) { bd = d; best = p; } }
+        }
+        cc.faces.addAll(quiet);
+        if (best != null) {
+            String nm = best.name == null || best.name.trim().isEmpty() ? "?" : best.name.trim();
+            String dist = bd < 0.2 ? Math.round(bd * 5280) + " ft" : bd < 10 ? String.format(java.util.Locale.US, "%.1f mi", bd) : Math.round(bd) + " mi";
+            cc.near = "Closest: " + nm + ", " + dist;
+        } else if (cc.live == 0 && newest != Long.MAX_VALUE) cc.near = "Last seen " + ago(newest);
+        else cc.near = "";
+        cc.loading = false;
     }
     private void pickCrew(String k, String phoneCur) {
         prefs().edit().putString("car_cur", k).putString("car_cur_base", phoneCur).apply();
@@ -593,15 +686,15 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
             for (CarMapRenderer.Person p : ps) if (miles(aLat, aLng, p.lat, p.lng) <= 100) pts.add(new double[]{ p.lat, p.lng });
         }
         if (follow && me != null) {
-            // 1.5.14: you stay put on screen (lower with Heading up / 3D, to see more ahead) and the
-            // map zooms itself so the group fits around you.
-            List<double[]> others = new ArrayList<>();
-            for (CarMapRenderer.Person p : ps) if (!p.me && !p.stale) for (double[] q : pts) if (q[0] == p.lat && q[1] == p.lng) { others.add(q); break; }
+            // 1.5.15: Follow me is just you, close in (lower on screen with Heading up / 3D, to see
+            // more ahead). AUTO zooms out a little as the truck speeds up.
+            double z = !autoZoom ? manualZ : speedMph < 15 ? 15.5 : speedMph < 35 ? 14.5 : speedMph < 55 ? 14 : 13.5;
             float top = map.freeTop(), bot = map.freeBottom();
-            map.followFit(me.lat, me.lng, others, map.freeX(), top + (bot - top) * (orient == 2 ? 0.72f : headingUp ? 0.62f : 0.5f));
+            map.aimAt(me.lat, me.lng, z, map.freeX(), top + (bot - top) * (orient == 2 ? 0.72f : headingUp ? 0.62f : 0.5f));
             return;
         }
-        map.fit(pts);
+        // Everyone / My picks: centred on the middle of the group, not on you.
+        map.fit(pts, autoZoom ? Double.NaN : manualZ);
     }
 
     // ── helpers ──
