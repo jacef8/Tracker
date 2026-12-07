@@ -2453,6 +2453,15 @@ window._timedOnValue = function (orig) {
   #pf-sharebar .pf-act:disabled { opacity: .45; }
   #pf-sharebar .pf-danger { color: #ff6b5e; border-color: rgba(255,107,94,.55); }
   #pf-sharebar button:active:not(:disabled) { transform: scale(.96); filter: brightness(.85); }
+  /* 1100: the Notify button on People/Talk gave no sign it was pressed. */
+  .gl-notify { flex-shrink:0; display:flex; align-items:center; gap:6px; background:transparent; border:1px solid var(--border); border-radius:10px; color:var(--text); font-size:13px; font-weight:700; padding:9px 14px; cursor:pointer; transition: transform .12s, filter .12s, background .2s, border-color .2s, color .2s; }
+  .gl-notify:active:not(:disabled) { transform: scale(.94); filter: brightness(.8); background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .gl-notify:disabled { cursor: default; }
+  .gl-notify.is-sending { border-color: var(--accent); color: var(--accent); }
+  .gl-notify.is-sent { background: rgba(63,185,80,.16); border-color: #3fb950; color: #3fb950; }
+  .gl-notify.is-bad { background: rgba(255,107,94,.12); border-color: #ff6b5e; color: #ff6b5e; }
+  .gl-notify .gl-spin { width:14px; height:14px; border-radius:50%; border:2px solid currentColor; border-right-color:transparent; animation: glspin .7s linear infinite; }
+  @keyframes glspin { to { transform: rotate(360deg); } }
   #pf-sharebar button { height: 52px; border-radius: 12px; font-size: 16px; font-weight: 800; cursor: pointer; }
   #pf-share-go { flex: 1; background: var(--accent); color: #1a1200; border: none; }
   #pf-share-go:disabled { opacity: .45; }
@@ -5757,7 +5766,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1099;
+var APP_BUILD = 1100;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -14782,28 +14791,74 @@ function _talkRow(p, star) {
     (p.live
       ? '<button onclick="window._talkToPerson(\'' + _escHtml(p.room) + '\',\'' + _escHtml(p.uid) + '\',\'' + _escHtml(p.name) + '\')" style="flex-shrink:0;display:flex;align-items:center;gap:6px;background:var(--accent);border:none;border-radius:10px;color:#0d1117;font-size:13px;font-weight:800;padding:9px 14px;cursor:pointer"><svg class="licon licon-sm"><use href="#ic-mic"/></svg>Talk</button>'
       : (true
-        ? '<button onclick="window._notifyToTalk(\'' + _escHtml(p.uid) + '\',\'' + _escHtml(p.name) + '\')" style="flex-shrink:0;display:flex;align-items:center;gap:6px;background:transparent;border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:13px;font-weight:700;padding:9px 14px;cursor:pointer"><svg class="licon licon-sm"><use href="#ic-bell"/></svg>Notify</button>'
+        ? '<button class="gl-notify' + _notifyBtnCls(p.uid) + '" data-notify-uid="' + _escHtml(p.uid) + '" onclick="window._notifyToTalk(\'' + _escHtml(p.uid) + '\',\'' + _escHtml(p.name) + '\')">' + _notifyBtnInner(p.uid) + '</button>'
         : '')) +
   '</div>';
+}
+// 1100: the Notify button shows what happened right on the button: a spinner while it sends,
+// a green "Sent" for a minute after (so a second tap doesn't double-ping), and a red line if
+// it couldn't go. State is kept per person so a list repaint doesn't wipe it.
+window._notifyState = window._notifyState || {};
+var _NOTIFY_SENT_MS = 60000, _NOTIFY_BAD_MS = 8000;
+function _notifyStateOf(uid) {
+  var st = window._notifyState[uid]; if (!st) return null;
+  var age = Date.now() - st.t;
+  if (st.s === 'sent' && age > _NOTIFY_SENT_MS) return null;
+  if ((st.s === 'off' || st.s === 'fail') && age > _NOTIFY_BAD_MS) return null;
+  return st.s;
+}
+function _notifyBtnInner(uid) {
+  var s = _notifyStateOf(uid);
+  if (s === 'sending') return '<span class="gl-spin"></span>Sending';
+  if (s === 'sent') return '&#10003; Sent';
+  if (s === 'off') return 'Can&rsquo;t reach';
+  if (s === 'fail') return 'Try again';
+  return '<svg class="licon licon-sm"><use href="#ic-bell"/></svg>Notify';
+}
+function _notifyBtnCls(uid) {
+  var s = _notifyStateOf(uid);
+  return s === 'sending' ? ' is-sending" disabled="' : s === 'sent' ? ' is-sent" disabled="' : (s === 'off' || s === 'fail') ? ' is-bad' : '';
+}
+function _paintNotifyBtns(uid) {
+  var s = _notifyStateOf(uid);
+  document.querySelectorAll('.gl-notify[data-notify-uid]').forEach(function (b) {
+    if (b.getAttribute('data-notify-uid') !== uid) return;
+    b.innerHTML = _notifyBtnInner(uid);
+    b.classList.toggle('is-sending', s === 'sending');
+    b.classList.toggle('is-sent', s === 'sent');
+    b.classList.toggle('is-bad', s === 'off' || s === 'fail');
+    b.disabled = (s === 'sending' || s === 'sent');
+  });
+}
+function _setNotifyState(uid, state) {
+  window._notifyState[uid] = { s: state, t: Date.now() };
+  _paintNotifyBtns(uid);
+  if (state !== 'sending') {
+    setTimeout(function () { _paintNotifyBtns(uid); }, (state === 'sent' ? _NOTIFY_SENT_MS : _NOTIFY_BAD_MS) + 50);
+  }
 }
 // Ping someone whose app is shut. No voice room is opened — there is nobody to connect to
 // yet — this just asks them to come back, and the voice log carries whatever you say after.
 window._notifyToTalk = function (uid, name) {
   var who = name || 'them';
+  var cur = _notifyStateOf(uid);
+  if (cur === 'sending' || cur === 'sent') return;
+  try { if (navigator.vibrate) navigator.vibrate(15); } catch (e) {}
+  _setNotifyState(uid, 'sending');
   try {
-    toast('Notifying ' + who + '…', 1400);
     var pr = _pushToUid(uid, (userName || 'Someone') + ' wants to talk', 'Open GroundLink to join the channel', 'voice');
     if (pr && pr.then) {
       pr.then(function (r) {
-        if (r && r.ok) { toast('✓ Notified ' + who + ' — waiting for them to open it', 3400); }
+        if (r && r.ok) { _setNotifyState(uid, 'sent'); toast('✓ Notified ' + who + ' — waiting for them to open it', 3400); }
         else if (r && r.reason === 'no-subscription') {
           // Their device never registered for notifications, so nothing can reach them until
           // they open the app themselves. Say so rather than implying a message was delivered.
+          _setNotifyState(uid, 'off');
           toast(who + ' has notifications turned off — they won’t get this. Text them instead.', 5200);
-        } else { toast('Couldn’t notify ' + who + ' — try again in a moment', 3600); }
-      });
-    }
-  } catch (e) {}
+        } else { _setNotifyState(uid, 'fail'); toast('Couldn’t notify ' + who + ' — try again in a moment', 3600); }
+      }, function () { _setNotifyState(uid, 'fail'); toast('Couldn’t notify ' + who + ' — try again in a moment', 3600); });
+    } else { _setNotifyState(uid, 'fail'); }
+  } catch (e) { _setNotifyState(uid, 'fail'); }
 };
 // My Crews, promoted out of the account screen onto its own button. Each row opens that
 // Crew's map; the Talk-all shortcut is here too so a Crew is one tap from either.
