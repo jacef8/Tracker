@@ -2950,8 +2950,24 @@ window._timedOnValue = function (orig) {
      off at BOTH ends and cannot be scrolled back into view. */
   #radar-panel.fi-split .fi-body { justify-content: flex-start; overflow: hidden; }
   #radar-panel.fi-split #radar-scope {
-    width: auto; height: auto; flex: 1 1 auto; min-height: 0;
-    max-width: 86vw; aspect-ratio: 1; margin: 2px auto 4px;
+    /* 1101 (Jace: "way too bunched up"): full width, leftover height. The circle is drawn as
+       big as the height allows and blip names spill into the side room instead of being cut
+       off at the edge of a square canvas. */
+    width: 100%; height: auto; flex: 1 1 auto; min-height: 0;
+    max-width: none; aspect-ratio: auto; margin: 0 0 2px;
+  }
+  #radar-panel.fi-split .fi-pills { margin-top: 6px; }
+  #radar-panel.fi-split .fi-pills button { padding: 6px 12px; white-space: nowrap; }
+  /* On a phone the readout sits BESIDE the scope, not under it. Stacked, a picked pin's name,
+     the distance and the direction took the height and left a 124px circle. */
+  @media (max-width: 899px) {
+    #radar-panel.fi-split .fi-body { display: grid; grid-template-columns: minmax(0,1fr) minmax(92px,auto);
+      grid-template-rows: minmax(0,1fr) auto; column-gap: 8px; align-items: center; }
+    #radar-panel.fi-split #radar-scope { grid-column: 1; grid-row: 1; width: 100%; height: 100%; margin: 0; }
+    #radar-panel.fi-split .fi-turn { grid-column: 2; grid-row: 1; margin: 0; max-width: 132px; }
+    #radar-panel.fi-split .fi-turn b { font-size: 26px; }
+    #radar-panel.fi-split .fi-turn span { font-size: 13px; margin-top: 5px; }
+    #radar-panel.fi-split .fi-pills { grid-column: 1 / -1; grid-row: 2; }
   }
   #radar-panel.fi-split .fi-note { display: none; }
   #radar-panel.fi-split .fi-turn { margin-top: 0; gap: 0; }
@@ -5766,7 +5782,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1100;
+var APP_BUILD = 1101;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -31742,12 +31758,14 @@ function _radarDraw() {
   var MUT = (css.getPropertyValue('--muted') || '#a9b4bf').trim();
   var GRN = '#3fb950', RED = '#e74c3c';
   var dpr = Math.min(3, window.devicePixelRatio || 1);
-  var w = cv.clientWidth || 320;
-  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(w * dpr); }
+  var w = cv.clientWidth || 320, h = cv.clientHeight || w;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   var c = cv.getContext('2d'); if (!c) return;
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
-  c.clearRect(0, 0, w, w);
-  var cx = w / 2, cy = w / 2, R = w / 2 - 6;
+  c.clearRect(0, 0, w, h);
+  var cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 6;
+  // Room beside the circle (split view on a phone) is where the range and long names go.
+  var _side = (w - 2 * R) / 2 > 64;
 
   var me = window._lastGPS, f = _radarFocus();
   var dist = NaN, brg = 0;
@@ -31825,7 +31843,15 @@ function _radarDraw() {
   // ring labels, in yards or feet
   c.font = '700 12px ui-monospace, monospace'; c.fillStyle = MUT;
   c.textAlign = 'center'; c.textBaseline = 'middle';
-  for (var k = 2; k <= 4; k += 2) {
+  if (_side) {
+    var _rm = rangeM, _sl = _rm < 91 ? Math.round(_rm * 3.28084) + ' ft' : Math.round(_rm / 0.9144).toLocaleString() + ' yd';
+    c.textAlign = 'left'; c.fillStyle = MUT; c.font = '800 12px ui-monospace, monospace';
+    c.fillText('EDGE', cx + R + 10, cy + R - 30);
+    c.fillStyle = '#e6edf3'; c.font = '800 14px ui-monospace, monospace';
+    c.fillText(_sl, cx + R + 10, cy + R - 13);
+    c.font = '700 12px ui-monospace, monospace'; c.textAlign = 'center';
+  }
+  for (var k = (R < 140 ? 4 : 2); k <= 4 && !_side; k += 2) {
     var rm = rangeM * k / 4, lbl = rm < 91 ? Math.round(rm * 3.28084) + ' ft' : Math.round(rm / 0.9144) + ' yd';
     var lx = cx + R * k / 4 * 0.7071, ly = cy + R * k / 4 * 0.7071 - (k === 4 ? 13 : 0);
     c.fillStyle = 'rgba(6,8,12,.85)'; var tw = c.measureText(lbl).width + 10;
@@ -31904,13 +31930,26 @@ function _radarDraw() {
       var nm = String(o.name || 'Pin');
       if (nm.length > 16) nm = nm.slice(0, 15) + '\u2026';
       var tw = c.measureText(nm).width + 12;
-      var lb = [x + br + 5, y - 10, tw, 20];
-      if (lb[0] + tw > cx + R) lb[0] = x - br - 5 - tw;     // would run off the rim: swap sides
+      var _maxX = _side ? w - 4 : cx + R;
+      var lb;
       var hits = function (q) {
         return lb[0] < q[0] + q[2] && lb[0] + lb[2] > q[0] && lb[1] < q[1] + q[3] && lb[1] + lb[3] > q[1];
       };
-      var clash = used.some(hits) || _dots.some(function (dd) { return hits([dd[0] - dd[2], dd[1] - dd[2], dd[2] * 2, dd[2] * 2]); });
-      if (clash && isF) { lb[1] -= 24; clash = false; }     // the focus always gets its name
+      var clashes = function () {
+        return used.some(hits) || _dots.some(function (dd) { return hits([dd[0] - dd[2], dd[1] - dd[2], dd[2] * 2, dd[2] * 2]); });
+      };
+      // 1101: try right, left, then a row up or down on each side before giving up on a name.
+      var _tries = [[x + br + 5, y - 10], [x - br - 5 - tw, y - 10], [x + br + 5, y - 32], [x - br - 5 - tw, y - 32],
+                    [x + br + 5, y + 12], [x - br - 5 - tw, y + 12]];
+      var clash = true, _first = null;
+      for (var _t = 0; _t < _tries.length && clash; _t++) {
+        lb = [_tries[_t][0], _tries[_t][1], tw, 20];
+        if (lb[0] + tw > _maxX || lb[0] < 4) continue;      // would run off the edge
+        if (lb[1] < 2 || lb[1] + lb[3] > h - 2) continue;
+        if (!_first) _first = lb;
+        clash = clashes();
+      }
+      if (clash && isF) { lb = _first || [Math.max(4, Math.min(_maxX - tw, x - tw / 2)), Math.max(2, y - 34), tw, 20]; clash = false; }   // the focus always gets its name
       if (clash) return;
       used.push(lb);
       c.fillStyle = 'rgba(6,8,12,.88)';
@@ -31939,6 +31978,7 @@ function _radarDraw() {
     // worth the row, one that repeats the screen name is not.
     if (f) ttl.setAttribute('data-live', '1'); else ttl.removeAttribute('data-live');
   }
+  if (dEl) dEl.style.display = f ? '' : 'none';
   if (!f) {
     var _any = _radarTargets().length;
     if (dEl) dEl.textContent = '—';
