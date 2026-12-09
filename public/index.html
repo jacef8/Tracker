@@ -5782,7 +5782,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1101;
+var APP_BUILD = 1102;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -6262,7 +6262,7 @@ function _writeRun(base, route, endRec, extra) {
 // lines, and Mapbox's road lines when that map is up), followed through bends and straight on
 // through crossings, and it STOPS at a T, a dead end or a turn it cannot know about, until the
 // next fix says which way they went.
-function _roadLinesNear(lng, lat, radM) {
+function _roadLinesNear(lng, lat, radM, only) {
   var out = [], cos = Math.cos(lat * Math.PI / 180) || 1;
   var dLat = radM / 111320, dLng = radM / (111320 * cos);
   var w = lng - dLng, e = lng + dLng, so = lat - dLat, no = lat + dLat;
@@ -6278,7 +6278,7 @@ function _roadLinesNear(lng, lat, radM) {
     }
   };
   try {
-    if (window._glrCache && typeof GLR_TZ !== 'undefined') {
+    if (only !== 'mapbox' && window._glrCache && typeof GLR_TZ !== 'undefined') {
       var tx = _lon2tx(lng, GLR_TZ), ty = _lat2ty(lat, GLR_TZ);
       for (var x = tx - 1; x <= tx + 1; x++) for (var y = ty - 1; y <= ty + 1; y++) {
         var c = window._glrCache[x + '/' + y];
@@ -6288,7 +6288,7 @@ function _roadLinesNear(lng, lat, radM) {
     }
   } catch (e) {}
   try {
-    if (typeof map !== 'undefined' && map && map.getSource && map.getSource('composite')) {
+    if (only !== 'glr' && typeof map !== 'undefined' && map && map.getSource && map.getSource('composite')) {
       map.querySourceFeatures('composite', { sourceLayer: 'road' }).forEach(function (f) {
         var cl = f.properties && f.properties['class'];
         if (/^(path|pedestrian|major_rail|minor_rail|service_rail|aerialway|ferry|golf)$/.test(cl || '')) return;
@@ -6446,6 +6446,7 @@ function _animateMarker(marker, toLng, toLat, path, opts) {
   // is driven by its own GPS and the build-948 invariant under onGpsFix owns it; those calls pass
   // no opts and never reach this branch.
   if (opts && opts.remote && Date.now() < (window._resumeSnapUntil || 0)) {
+    marker._pb = null;
     marker.setLngLat([toLng, toLat]); marker._curLngLat = [toLng, toLat];
     // Arrival stamped so the first glide after the window measures from here, not from before the
     // hide. The camera gap is cleared rather than kept: a placement measures no interval, and the
@@ -6466,7 +6467,16 @@ function _animateMarker(marker, toLng, toLat, path, opts) {
     // Stamp the arrival here too, or the glide that follows a teleport measures its gap from
     // the report BEFORE the jump and inherits all that dead time. _lastGapMs stays as it was.
     marker._lastFixAt = performance.now();
+    marker._pb = null;
     marker.setLngLat([toLng, toLat]); marker._curLngLat = [toLng, toLat]; return; // teleport
+  }
+  // 1102: a moving remote person (or one whose playback is still recent) follows the route they
+  // really drove -- see _pbFix. window._pbOff = true brings back the old glide for comparison.
+  if (opts && opts.remote && opts.fixTs > 0 && window._pbOff !== true && typeof _pbFix === 'function') {
+    var _pbSpd = (typeof opts.spd === 'number') ? opts.spd : 0;
+    if (_pbSpd >= 3 || (marker._pb && opts.fixTs - marker._pb.fixTs < 120000)) {
+      try { if (_pbFix(marker, toLng, toLat, path, opts)) return; } catch (e) { marker._pb = null; }
+    } else marker._pb = null;
   }
   // Travel for as long as the gap between fixes actually is, so movement is continuous rather
   // than a fixed sprint followed by a wait. Measured per marker: a phone reporting every second
@@ -6502,62 +6512,6 @@ function _animateMarker(marker, toLng, toLat, path, opts) {
   // five seconds and then sit frozen for the rest — the stutter that reads as "it stopped".
   var dur = Math.max(700, Math.min(30000, _gap * 1.08));
   marker._lastGapMs = _gap;   // the camera needs this too — see _followRecenter
-  // 1041: CHASE. A moving person's dot used to dash to each new fix in 1.2 s (often 400+ mph on
-  // screen), coast past it, and then -- because the next fix landed "behind" the coasting dot --
-  // freeze for the whole next interval: dash, coast, freeze, every 10 s (replayed in
-  // tools/pinspring.sim.mjs). Now the dot's target moves continuously at the car's own measured
-  // velocity from its latest fix, and the pin spring follows that target, so a new fix only nudges
-  // it. Past one reporting interval with no news, the target slows to a stop over ~3 s instead of
-  // running on. The camera-followed dot keeps the old path, which carries the camera with it.
-  if (typeof _pinSpringSet === 'function' && window._pinSpringOff !== true && marker) {
-    var _chased = false;
-    try {
-      var _camUid0 = window._camLockUid || (typeof followUid !== 'undefined' ? followUid : null);
-      if (opts && opts.remote && opts.fixTs > 0 && typeof opts.spd === 'number' && opts.spd >= EXTRAP_MIN_MPH
-          && !(marker._uid && marker._uid === _camUid0)) {
-        var _pf = marker._chasePrev, _vE = NaN, _vN = NaN;
-        var _cosC = Math.cos(toLat * Math.PI / 180) || 1;
-        if (_pf && opts.fixTs - _pf.ts > 2000 && opts.fixTs - _pf.ts < 60000) {
-          var _dtc = (opts.fixTs - _pf.ts) / 1000;
-          _vE = (toLng - _pf.lng) * 111320 * _cosC / _dtc; _vN = (toLat - _pf.lat) * 111320 / _dtc;
-          var _spC = Math.sqrt(_vE * _vE + _vN * _vN), _capC = Math.max(opts.spd / 2.23694 * 1.3, 3);
-          if (_spC > _capC) { _vE *= _capC / _spC; _vN *= _capC / _spC; }
-        }
-        if (!isFinite(_vE) && typeof opts.hdg === 'number' && isFinite(opts.hdg)) {
-          var _th0 = opts.hdg * Math.PI / 180, _ms0 = opts.spd / 2.23694;
-          _vE = _ms0 * Math.sin(_th0); _vN = _ms0 * Math.cos(_th0);
-        }
-        marker._chasePrev = { lng: toLng, lat: toLat, ts: opts.fixTs };
-        if (isFinite(_vE) && isFinite(_vN)) {
-          var _cadC = Math.min(Math.max(marker._cadMs || 10000, 3000), 20000);
-          var _fLng = toLng, _fLat = toLat, _fTs = opts.fixTs, _cvE = _vE, _cvN = _vN;
-          // 1067: along the road, not in a straight line (see _roadAhead).
-          var _spM = Math.sqrt(_vE * _vE + _vN * _vN), _road = null;
-          try { _road = _roadAhead(toLng, toLat, _vE, _vN, _spM * (_cadC + 3000) / 1000 + 20); } catch (e) { _road = null; }
-          // No road under them (a field, a two-track nobody has mapped): still straight ahead, but a
-          // phone that reports this rarely is not carried more than ~4 s past its fix.
-          var _maxStraightS = (_road || _cadC <= 8000) ? Infinity : 4;
-          marker._extrap = null; marker._extrapEnded = null;
-          var _chase = function () {
-            var age = Math.max(0, Date.now() - _fTs);
-            var eff = age <= _cadC ? age : _cadC + 3000 * (1 - Math.exp(-(age - _cadC) / 3000));
-            var sec = eff / 1000, lat, lng;
-            if (_road) { var _rp = _roadAt(_road, _spM * sec); lng = _rp[0]; lat = _rp[1]; }
-            else { sec = Math.min(sec, _maxStraightS); lat = _fLat + _cvN * sec / 111320; lng = _fLng + _cvE * sec / (111320 * _cosC); }
-            marker._curLngLat = [lng, lat];
-            _pinSpringSet(marker, lng, lat);
-            try { if (marker._uid && window._updateTrailTip) window._updateTrailTip(marker._uid, lng, lat); } catch (e) {}
-            marker._anim = (age < _cadC + 15000) ? requestAnimationFrame(_chase) : null;
-          };
-          marker._anim = requestAnimationFrame(_chase);
-          _chased = true;
-        }
-      } else {
-        marker._chasePrev = (opts && opts.fixTs > 0) ? { lng: toLng, lat: toLat, ts: opts.fixTs } : null;
-      }
-    } catch (e) { _chased = false; }
-    if (_chased) return;
-  }
   var start = _nowMs;
   // A route is only meaningful as the line between where this dot is and where it is going.
   // `path` is written only when there IS a route to write, and the iPhone reporter merges its
@@ -6747,59 +6701,7 @@ function _animateMarker(marker, toLng, toLat, path, opts) {
         }
       } catch (e) { marker._extrap = null; _more = false; }
     }
-    // Camera FIRST, then the marker into it. A marker computes its screen position from the
-    // camera transform as it stands when setLngLat runs, so placing the marker and then moving
-    // the camera leaves the icon one frame behind, every frame -- a dot twitching against a map
-    // that slides perfectly. Same value, same frame, correct order.
-    try {
-      // Follow the marker where it actually IS this frame, not where its newest report says it
-      // will end up. _followRecenter eased the camera to the destination over 1.4 s while the
-      // marker spent the whole reporting interval travelling there, so the camera arrived first
-      // and sat on empty road with the dot trailing it. Invisible when reports were a second
-      // apart; at 10-second reports and 79 mph it is a quarter mile of nothing.
-      var _camUid = window._camLockUid || (typeof followUid !== 'undefined' ? followUid : null);
-      // 999: and NOT while a finger is on the map or a zoom is running. setCenter/jumpTo call
-      // map.stop(), which cancels a pinch before Mapbox has even recognised it as a zoom -- so
-      // following someone who was moving made the map refuse to zoom at all ("still can't zoom
-      // in and out as I'm following someone", Jace, 2026-11-01). The same reason _gfLoop yields
-      // to _gfPointerDown. When the fingers lift, the zoomend handler re-centres on the dot.
-      if (marker._uid && marker._uid === _camUid
-          && Date.now() >= (window._followPausedUntil || 0)
-          && !window._gfPointerDown && !window._zoomingFollow
-          && Date.now() >= (window._followEaseUntil || 0)
-          && document.visibilityState === 'visible') {
-        // Heading Up needs the map rotated as well as centred. Setting both in ONE jumpTo, in
-        // this frame, is a single camera update — the thing that could not be done while the
-        // rotation lived in a separate per-fix easeTo, which is why Heading Up was excluded
-        // from the smooth path and stepped instead.
-        var _hu = (typeof headingUpOn !== 'undefined') && headingUpOn &&
-                  window._lastHeading != null && !isNaN(window._lastHeading) &&
-                  window._lastSpeedMph > 3;
-        var _pad = null; try { _pad = _camPad(); } catch (e2) {}   // keep the dot above an open sheet
-        // 993: the camera was welded to the dot, so every little correction in the dot (a new fix
-        // landing a few feet off the guess, the guess running out between reports) shook the
-        // whole map ("following me seems a little jittery", Jace). Ease the camera toward the
-        // dot instead: it trails by a fraction of a second and soaks up the small kinks, while
-        // the dot itself stays exact. A jump of more than ~300 ft is a real move and is taken
-        // at once rather than smeared.
-        var _cc = window._camSmooth, _cn = performance.now(), _cl = lng, _ca = lat;
-        // 1000: starting fresh (follow just began, or a pinch or an ease just ended), ease in from
-        // where the camera IS rather than jumping to the dot on the first frame.
-        if (!_cc || _cc.uid !== marker._uid || _cn - _cc.t >= 500) {
-          try { var _mc = map.getCenter(); _cc = { uid: marker._uid, t: _cn - 16, lng: _mc.lng, lat: _mc.lat }; } catch (e3) { _cc = null; }
-        }
-        if (_cc && _cc.uid === marker._uid && _cn - _cc.t < 500) {
-          var _k = 1 - Math.exp(-(_cn - _cc.t) / 350);
-          var _jump = Math.abs(lat - _cc.lat) * 111320 + Math.abs(lng - _cc.lng) * 96000;
-          if (_jump < 90) { _cl = _cc.lng + (lng - _cc.lng) * _k; _ca = _cc.lat + (lat - _cc.lat) * _k; }
-        }
-        window._camSmooth = { uid: marker._uid, t: _cn, lng: _cl, lat: _ca };
-        if (_hu) map.jumpTo(_pad ? { center: [_cl, _ca], bearing: window._lastHeading, padding: _pad }
-                                 : { center: [_cl, _ca], bearing: window._lastHeading });
-        else if (_pad) map.jumpTo({ center: [_cl, _ca], padding: _pad });
-        else map.setCenter([_cl, _ca]);
-      }
-    } catch (e) {}
+    try { _camFollowFrame(marker, lng, lat); } catch (e) {}
     // 1041: drawn through the spring (_pinSpringSet), which eases the pin toward this spot instead of
     // putting it there. The math above still decides WHERE the person is; the spring only decides how
     // the dot gets there, so the 1.2 s catch-up dash and the dead stop at the end of a coast both
@@ -6902,6 +6804,295 @@ function _camDur(gapMs) {
   if (!isFinite(g) || g <= 0) g = 1400;
   return Math.max(700, Math.min(12000, g * 1.08));
 }
+// The followed person's camera, one frame at a time. Shared by the glide (step() in _animateMarker)
+// and the 1102 playback below, so both carry the camera exactly the same way.
+function _camFollowFrame(marker, lng, lat) {
+    // Camera FIRST, then the marker into it. A marker computes its screen position from the
+    // camera transform as it stands when setLngLat runs, so placing the marker and then moving
+    // the camera leaves the icon one frame behind, every frame -- a dot twitching against a map
+    // that slides perfectly. Same value, same frame, correct order.
+    try {
+      // Follow the marker where it actually IS this frame, not where its newest report says it
+      // will end up. _followRecenter eased the camera to the destination over 1.4 s while the
+      // marker spent the whole reporting interval travelling there, so the camera arrived first
+      // and sat on empty road with the dot trailing it. Invisible when reports were a second
+      // apart; at 10-second reports and 79 mph it is a quarter mile of nothing.
+      var _camUid = window._camLockUid || (typeof followUid !== 'undefined' ? followUid : null);
+      // 999: and NOT while a finger is on the map or a zoom is running. setCenter/jumpTo call
+      // map.stop(), which cancels a pinch before Mapbox has even recognised it as a zoom -- so
+      // following someone who was moving made the map refuse to zoom at all ("still can't zoom
+      // in and out as I'm following someone", Jace, 2026-11-01). The same reason _gfLoop yields
+      // to _gfPointerDown. When the fingers lift, the zoomend handler re-centres on the dot.
+      if (marker._uid && marker._uid === _camUid
+          && Date.now() >= (window._followPausedUntil || 0)
+          && !window._gfPointerDown && !window._zoomingFollow
+          && Date.now() >= (window._followEaseUntil || 0)
+          && document.visibilityState === 'visible') {
+        // Heading Up needs the map rotated as well as centred. Setting both in ONE jumpTo, in
+        // this frame, is a single camera update — the thing that could not be done while the
+        // rotation lived in a separate per-fix easeTo, which is why Heading Up was excluded
+        // from the smooth path and stepped instead.
+        var _hu = (typeof headingUpOn !== 'undefined') && headingUpOn &&
+                  window._lastHeading != null && !isNaN(window._lastHeading) &&
+                  window._lastSpeedMph > 3;
+        var _pad = null; try { _pad = _camPad(); } catch (e2) {}   // keep the dot above an open sheet
+        // 993: the camera was welded to the dot, so every little correction in the dot (a new fix
+        // landing a few feet off the guess, the guess running out between reports) shook the
+        // whole map ("following me seems a little jittery", Jace). Ease the camera toward the
+        // dot instead: it trails by a fraction of a second and soaks up the small kinks, while
+        // the dot itself stays exact. A jump of more than ~300 ft is a real move and is taken
+        // at once rather than smeared.
+        var _cc = window._camSmooth, _cn = performance.now(), _cl = lng, _ca = lat;
+        // 1000: starting fresh (follow just began, or a pinch or an ease just ended), ease in from
+        // where the camera IS rather than jumping to the dot on the first frame.
+        if (!_cc || _cc.uid !== marker._uid || _cn - _cc.t >= 500) {
+          try { var _mc = map.getCenter(); _cc = { uid: marker._uid, t: _cn - 16, lng: _mc.lng, lat: _mc.lat }; } catch (e3) { _cc = null; }
+        }
+        if (_cc && _cc.uid === marker._uid && _cn - _cc.t < 500) {
+          var _k = 1 - Math.exp(-(_cn - _cc.t) / 350);
+          var _jump = Math.abs(lat - _cc.lat) * 111320 + Math.abs(lng - _cc.lng) * 96000;
+          if (_jump < 90) { _cl = _cc.lng + (lng - _cc.lng) * _k; _ca = _cc.lat + (lat - _cc.lat) * _k; }
+        }
+        window._camSmooth = { uid: marker._uid, t: _cn, lng: _cl, lat: _ca };
+        if (_hu) map.jumpTo(_pad ? { center: [_cl, _ca], bearing: window._lastHeading, padding: _pad }
+                                 : { center: [_cl, _ca], bearing: window._lastHeading });
+        else if (_pad) map.jumpTo({ center: [_cl, _ca], padding: _pad });
+        else map.setCenter([_cl, _ca]);
+      }
+    } catch (e) {}
+}
+
+// ── 1102: PLAYBACK — follow the real route, never guess ─────────────────────────────────────
+// "Pins jump around, forward and backward, then miss roads it actually turned down ... way
+// behind" (Jace, 2026-12-09). Measured that day: Android rows land every 10 s, iPhone rows every
+// 15-20 s and 1,000-1,500 ft apart. The 1041 chase drew each dot where the car WOULD be if it kept
+// going -- so every slow-down, light or turn landed the next fix behind the guess (the dot snapped
+// back), and every turn was driven straight past and then cut across the corner.
+// Now a moving person's dot only ever travels the route they really drove: the breadcrumbs the
+// phone sends with each report (path), or, when it sends none, the mapped road between the two
+// fixes (_roadRoute), or a straight line as the last resort. It moves continuously, paced to
+// reach the newest fix about when the next one is due, and never goes backward. The price is
+// that it trails the car by about one report interval -- which LIVE MODE (gl/<k>/watch, below)
+// cuts to ~3 s for Android phones while anyone is looking.
+function _pbDist(a, b) {
+  var cos = Math.cos(a[1] * Math.PI / 180) || 1;
+  var dx = (b[0] - a[0]) * 111320 * cos, dy = (b[1] - a[1]) * 111320;
+  return Math.sqrt(dx * dx + dy * dy);
+}
+// Shortest drive along mapped roads from A to B ([lng, lat] pairs), or null when there is no
+// believable one (off-road, roads not loaded, or the road way round is far longer than the gap).
+function _roadRoute(aLng, aLat, bLng, bLat) {
+  // One road source at a time: Mapbox's roads and GroundLink's own county/forest lines are two
+  // copies of the same road a few feet apart, and a graph of both walks up one and back down the other.
+  return _roadRouteIn(aLng, aLat, bLng, bLat, 'mapbox') || _roadRouteIn(aLng, aLat, bLng, bLat, 'glr');
+}
+function _roadRouteIn(aLng, aLat, bLng, bLat, src) {
+  var straight = _pbDist([aLng, aLat], [bLng, bLat]);
+  if (!(straight > 30) || straight > 3000) return null;
+  var mLng = (aLng + bLng) / 2, mLat = (aLat + bLat) / 2;
+  var lines = _roadLinesNear(mLng, mLat, straight / 2 + 200, src);
+  if (!lines.length) return null;
+  var cos = Math.cos(mLat * Math.PI / 180) || 1;
+  var X = function (p) { return [(p[0] - mLng) * 111320 * cos, (p[1] - mLat) * 111320]; };
+  var nodes = [], adj = [], grid = {}, segs = [], ends = [], CELL = 8;
+  var dd = function (p, q) { var x = p[0] - q[0], y = p[1] - q[1]; return Math.sqrt(x * x + y * y); };
+  var nodeAt = function (q) {
+    var gx = Math.floor(q[0] / CELL), gy = Math.floor(q[1] / CELL);
+    for (var ox = -1; ox <= 1; ox++) for (var oy = -1; oy <= 1; oy++) {
+      var c = grid[(gx + ox) + ',' + (gy + oy)]; if (!c) continue;
+      for (var i = 0; i < c.length; i++) { var n = nodes[c[i]]; if (Math.abs(n[0] - q[0]) < 4 && Math.abs(n[1] - q[1]) < 4) return c[i]; }
+    }
+    var id = nodes.length; nodes.push(q); adj.push([]);
+    var key = gx + ',' + gy; (grid[key] = grid[key] || []).push(id);
+    return id;
+  };
+  var link = function (i, j) { if (i === j) return; var d = dd(nodes[i], nodes[j]); adj[i].push([j, d]); adj[j].push([i, d]); };
+  for (var li = 0; li < lines.length; li++) {
+    var l = lines[li], prev = -1, first = -1;
+    for (var pi = 0; pi < l.length; pi++) {
+      var id = nodeAt(X(l[pi]));
+      if (first < 0) first = id;
+      if (prev >= 0 && prev !== id) { link(prev, id); segs.push([prev, id]); }
+      prev = id;
+    }
+    if (first >= 0) { ends.push(first); ends.push(prev); }
+    if (nodes.length > 6000) return null;
+  }
+  // Pieces of road from different tiles or sources meet near, not exactly on, each other.
+  for (var ei = 0; ei < ends.length; ei++) {
+    var e = nodes[ends[ei]], gx = Math.floor(e[0] / CELL), gy = Math.floor(e[1] / CELL);
+    for (var ox = -2; ox <= 2; ox++) for (var oy = -2; oy <= 2; oy++) {
+      var c = grid[(gx + ox) + ',' + (gy + oy)]; if (!c) continue;
+      for (var ci = 0; ci < c.length; ci++) if (c[ci] !== ends[ei] && dd(nodes[c[ci]], e) < 12) link(ends[ei], c[ci]);
+    }
+  }
+  // A road that meets the MIDDLE of a long straight piece (a T onto a highway drawn as one 1,000 m
+  // segment) joins it at that spot: the piece is split there, not just tied to its far ends.
+  var splits = {};
+  var addSplit = function (si, t, n) { (splits[si] = splits[si] || []).push([t, n]); };
+  var nSeg0 = segs.length;
+  for (var ej = 0; ej < ends.length; ej++) {
+    var q0 = nodes[ends[ej]];
+    for (var sj = 0; sj < nSeg0; sj++) {
+      var s0 = segs[sj]; if (s0[0] === ends[ej] || s0[1] === ends[ej]) continue;
+      var p0 = nodes[s0[0]], r0 = nodes[s0[1]], ex = r0[0] - p0[0], ey = r0[1] - p0[1], E2 = ex * ex + ey * ey;
+      if (!E2) continue;
+      var tt = ((q0[0] - p0[0]) * ex + (q0[1] - p0[1]) * ey) / E2;
+      if (tt <= 0 || tt >= 1) continue;
+      var jx = p0[0] + ex * tt, jy = p0[1] + ey * tt;
+      if (Math.sqrt((q0[0] - jx) * (q0[0] - jx) + (q0[1] - jy) * (q0[1] - jy)) > 12) continue;
+      var jn = nodes.length; nodes.push([jx, jy]); adj.push([]);
+      addSplit(sj, tt, jn); link(jn, ends[ej]);
+    }
+  }
+  var snap = function (q) {
+    var best = null;
+    for (var si = 0; si < segs.length; si++) {
+      var p = nodes[segs[si][0]], r = nodes[segs[si][1]], dx = r[0] - p[0], dy = r[1] - p[1], L2 = dx * dx + dy * dy;
+      if (!L2) continue;
+      var t = Math.max(0, Math.min(1, ((q[0] - p[0]) * dx + (q[1] - p[1]) * dy) / L2));
+      var x = p[0] + dx * t, y = p[1] + dy * t, d = Math.sqrt((q[0] - x) * (q[0] - x) + (q[1] - y) * (q[1] - y));
+      if (!best || d < best.d) best = { d: d, s: segs[si], si: si, t: t, p: [x, y] };
+    }
+    return best;
+  };
+  var sa = snap(X([aLng, aLat])), sb = snap(X([bLng, bLat]));
+  if (!sa || !sb || sa.d > 40 || sb.d > 40) return null;
+  var ia = nodes.length; nodes.push(sa.p); adj.push([]); addSplit(sa.si, sa.t, ia);
+  var ib = nodes.length; nodes.push(sb.p); adj.push([]); addSplit(sb.si, sb.t, ib);
+  for (var spk in splits) {
+    var sl = splits[spk].sort(function (x, y) { return x[0] - y[0]; }), sg = segs[+spk], pv = sg[0];
+    for (var sx = 0; sx < sl.length; sx++) { link(pv, sl[sx][1]); pv = sl[sx][1]; }
+    link(pv, sg[1]);
+  }
+  // Dijkstra, small binary heap.
+  var N = nodes.length, dist = new Float64Array(N).fill(Infinity), from = new Int32Array(N).fill(-1), heap = [];
+  var hpush = function (n, d) { heap.push([d, n]); var i = heap.length - 1; while (i > 0) { var p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; var t = heap[p]; heap[p] = heap[i]; heap[i] = t; i = p; } };
+  var hpop = function () { var top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; var i = 0; for (;;) { var l2 = 2 * i + 1, r2 = l2 + 1, m = i; if (l2 < heap.length && heap[l2][0] < heap[m][0]) m = l2; if (r2 < heap.length && heap[r2][0] < heap[m][0]) m = r2; if (m === i) break; var t = heap[m]; heap[m] = heap[i]; heap[i] = t; i = m; } } return top; };
+  var limit = straight * 1.6 + 80;
+  dist[ia] = 0; hpush(ia, 0);
+  while (heap.length) {
+    var h = hpop(), u = h[1];
+    if (h[0] > dist[u]) continue;
+    if (u === ib || h[0] > limit) break;
+    var au = adj[u];
+    for (var k = 0; k < au.length; k++) { var v = au[k][0], nd = h[0] + au[k][1]; if (nd < dist[v]) { dist[v] = nd; from[v] = u; hpush(v, nd); } }
+  }
+  if (!(dist[ib] <= limit)) return null;
+  var chain = []; for (var n = ib; n >= 0; n = from[n]) { chain.push(n); if (n === ia) break; }
+  chain.reverse();
+  var out = [[aLng, aLat]];
+  for (var qi = 0; qi < chain.length; qi++) { var q = nodes[chain[qi]]; out.push([mLng + q[0] / (111320 * cos), mLat + q[1] / 111320]); }
+  out.push([bLng, bLat]);
+  return out;
+}
+function _pbAt(pb, d) {
+  var c = pb.cum, p = pb.pts, n = c.length;
+  if (n === 1 || d <= 0) return p[0].slice();
+  if (d >= c[n - 1]) return p[n - 1].slice();
+  var lo = 1, hi = n - 1;
+  while (lo < hi) { var mid = (lo + hi) >> 1; if (c[mid] < d) lo = mid + 1; else hi = mid; }
+  var u = (d - c[lo - 1]) / ((c[lo] - c[lo - 1]) || 1);
+  return [p[lo - 1][0] + (p[lo][0] - p[lo - 1][0]) * u, p[lo - 1][1] + (p[lo][1] - p[lo - 1][1]) * u];
+}
+function _pbAppend(pb, pt) {
+  var last = pb.pts[pb.pts.length - 1], d = _pbDist(last, pt);
+  if (d < 0.5) return;
+  pb.pts.push(pt); pb.cum.push(pb.cum[pb.cum.length - 1] + d);
+}
+// The breadcrumbs a report carried ([lat, lng, ts]) taken strictly after `afterTs` and before the
+// fix itself, as [lng, lat]. Anything far from the fix is a stale route, not this leg (see the
+// stale-route note in _animateMarker).
+function _pbCrumbs(path, afterTs, fixTs, toLng, toLat) {
+  var out = [];
+  if (!path || !path.length) return out;
+  for (var i = 0; i < path.length; i++) {
+    var q = path[i];
+    if (!q || q.length < 3) continue;
+    var la = +q[0], ln = +q[1], t = +q[2];
+    if (!isFinite(la) || !isFinite(ln) || !(t > afterTs) || !(t < fixTs)) continue;
+    if (metersApart(la, ln, toLat, toLng) > 2000) continue;
+    out.push([ln, la]);
+  }
+  return out;
+}
+// One new report for a moving (or just-stopped) remote person. Returns true when playback took it.
+function _pbFix(marker, toLng, toLat, path, opts) {
+  var fixTs = +opts.fixTs, now = performance.now(), pb = marker._pb, to = [toLng, toLat];
+  if (pb && fixTs <= pb.fixTs) return true;                       // same or older report: nothing new
+  var cur = marker._curLngLat;
+  if (!cur) { var g = marker.getLngLat(); cur = [g.lng, g.lat]; }
+  marker._spr = null;                                             // the spring would fight the playback
+  marker._lastFixAt = now;
+  var spd = (typeof opts.spd === 'number') ? opts.spd : 0;
+  if (pb && fixTs - pb.fixTs < 120000 && _pbDist(pb.pts[pb.pts.length - 1], to) < 3000) {
+    var endPt = pb.pts[pb.pts.length - 1];
+    if (_pbDist(endPt, to) < 1 && spd < EXTRAP_MIN_MPH) { pb.fixTs = fixTs; pb.spd = spd; return true; }   // still parked there
+    var gap = fixTs - pb.fixTs;
+    if (gap >= 1000 && gap <= 60000) pb.cad = pb.cad ? (0.6 * pb.cad + 0.4 * gap) : gap;
+    var leg = _pbCrumbs(path, pb.fixTs, fixTs, toLng, toLat);
+    if (!leg.length) { var r = null; try { r = _roadRoute(endPt[0], endPt[1], toLng, toLat); } catch (e) { r = null; } if (r) leg = r.slice(1, -1); }
+    for (var i = 0; i < leg.length; i++) _pbAppend(pb, leg[i]);
+    _pbAppend(pb, to);
+    pb.fixTs = fixTs; pb.spd = spd; pb.lastArr = now;
+    // Keep the list short: drop what is well behind the drawn spot.
+    if (pb.pts.length > 300) {
+      var keepFrom = 0; while (keepFrom < pb.cum.length - 2 && pb.cum[keepFrom + 1] < pb.d - 20) keepFrom++;
+      if (keepFrom > 0) { var base = pb.cum[keepFrom]; pb.pts = pb.pts.slice(keepFrom); pb.cum = pb.cum.slice(keepFrom).map(function (c) { return c - base; }); pb.d -= base; }
+    }
+  } else {
+    // Fresh start: the dot is drawn at `cur`. Close to the fix, replay the last few seconds of
+    // breadcrumbs so a person who is driving is seen moving straight away, instead of sitting
+    // still until their second report. Otherwise start on the fix.
+    pb = marker._pb = { pts: [], cum: [0], d: 0, v: 0, t: 0, cad: 0, fixTs: fixTs, spd: spd, lastArr: now };
+    var crumbs = _pbCrumbs(path, fixTs - 15000, fixTs, toLng, toLat);
+    if (_pbDist(cur, to) < 600 && _pbDist(cur, to) > 5) {
+      pb.pts = [cur]; pb.cad = 8000;
+      for (var j = 0; j < crumbs.length; j++) _pbAppend(pb, crumbs[j]);
+      _pbAppend(pb, to);
+    } else if (crumbs.length && spd >= EXTRAP_MIN_MPH) {
+      pb.pts = [crumbs[0]];
+      for (var j2 = 1; j2 < crumbs.length; j2++) _pbAppend(pb, crumbs[j2]);
+      _pbAppend(pb, to);
+      var oldest = +((path.filter(function (q) { return q && +q[2] > fixTs - 15000 && +q[2] < fixTs; })[0] || [])[2]) || (fixTs - 8000);
+      pb.cad = Math.min(15000, Math.max(3000, fixTs - oldest));
+      marker.setLngLat(pb.pts[0]); marker._curLngLat = pb.pts[0].slice();
+    } else {
+      pb.pts = [to];
+      marker.setLngLat(to); marker._curLngLat = to.slice();
+      try { _camPlace(marker._uid, toLng, toLat); } catch (e) {}
+      try { if (marker._uid && window._updateTrailTip) window._updateTrailTip(marker._uid, toLng, toLat); } catch (e) {}
+      return true;
+    }
+  }
+  if (!marker._anim) { pb.t = 0; marker._anim = requestAnimationFrame(function () { _pbTick(marker); }); }
+  return true;
+}
+function _pbTick(marker) {
+  var pb = marker._pb;
+  if (!pb) { marker._anim = null; return; }
+  var now = performance.now(), dt = pb.t ? Math.min(0.1, Math.max(0, (now - pb.t) / 1000)) : 0.016;
+  pb.t = now;
+  var endM = pb.cum[pb.cum.length - 1], rem = endM - pb.d;
+  // Arrive at the newest fix about when the next one is due (a little after, so it does not stop
+  // and wait); a report that is overdue slows the dot rather than parking it.
+  var cad = pb.cad || 10000, tl = pb.lastArr + cad * 0.9 - now;
+  if (tl < cad * 0.35) tl = cad * 0.35;
+  var vT = rem > 0.3 ? rem / (tl / 1000) : 0;
+  var cap = rem > 400 ? 70 : Math.max((pb.spd || 0) / 2.23694 * 1.6, 40);   // m/s
+  if (vT > cap) vT = cap;
+  pb.v += (vT - pb.v) * Math.min(1, dt / 0.5);
+  if (pb.v < 0) pb.v = 0;
+  pb.d = Math.min(endM, pb.d + pb.v * dt);
+  var p = _pbAt(pb, pb.d);
+  marker._curLngLat = p;
+  try { _camFollowFrame(marker, p[0], p[1]); } catch (e) {}
+  marker.setLngLat(p);
+  try { if (marker._uid && window._updateTrailTip) window._updateTrailTip(marker._uid, p[0], p[1]); } catch (e) {}
+  if (endM - pb.d > 0.3 || pb.v > 0.05) marker._anim = requestAnimationFrame(function () { _pbTick(marker); });
+  else { marker._anim = null; pb.v = 0; pb.t = 0; }
+}
+
 function _followRecenter(lng, lat) {
   if (!followUid) return;
   // The marker's own animation carries the camera while it is in flight (see _animateMarker);
@@ -16021,6 +16212,10 @@ window._listenCircles = function () {
     if (window._circleSubbed[key]) return;
     window._circleSubbed[key] = true;
     try {
+      // 1102: who is looking at this crew right now (LIVE MODE, see _watchTick).
+      window._feedOn(fb.ref(fb.db, 'gl/' + key + '/watch'), function (snap) {
+        window._watchVals[key] = (snap && snap.val && snap.val()) || null;
+      });
       window._feedOn(fb.ref(fb.db, 'gl/' + key + '/users'), function (snap) {
         window._circleUsersAll[key] = (snap && snap.val && snap.val()) || {};
         try { window._renderCircleSwitcher(); } catch (e) {}   // live-count peek on the home/switcher lists
@@ -16029,6 +16224,46 @@ window._listenCircles = function () {
     } catch (e) {}
   });
 };
+// ── 1102: LIVE MODE ──────────────────────────────────────────────────────────────────────────
+// A phone that is moving reports every 10 s to save battery. While anyone actually has a crew's
+// map open, that is 10 s of "where were they" too many, so the viewer stamps gl/<crew>/watch/<me>
+// every 20 s while the map is on screen (and removes it when it leaves), and a moving reporter
+// that sees a fresh stamp from someone else reports every 3 s instead (onGpsFix here,
+// _hlWatched in headless.html, the iPhone's native writer). Stamps older than 60 s are ignored,
+// so a killed app cannot leave everyone in fast mode.
+window._watchVals = {};
+window._crewWatched = function () {
+  var now = Date.now(), me = (typeof userId !== 'undefined') ? userId : '';
+  for (var k in window._watchVals) {
+    var v = window._watchVals[k]; if (!v) continue;
+    for (var w in v) if (w !== me && +v[w] > now - 60000) return true;
+  }
+  return false;
+};
+(function () {
+  var lastKey = '', lastAt = 0;
+  var clear = function (k) {
+    try { var fb = window._fb; if (k && fb && fb.db && userId) fb.remove(fb.ref(fb.db, 'gl/' + k + '/watch/' + userId)).catch(function () {}); } catch (e) {}
+  };
+  window._watchTick = function (force) {
+    try {
+      var fb = window._fb;
+      if (!fb || !fb.db || typeof userId === 'undefined' || !userId) return;
+      var k = (typeof groupName !== 'undefined' && groupName) ? groupName : '';
+      var on = !!k && document.visibilityState === 'visible';
+      try { var _ms = document.getElementById('map-screen'); if (on && _ms && getComputedStyle(_ms).display === 'none') on = false; } catch (e) {}
+      if (!on) { if (lastKey) { clear(lastKey); lastKey = ''; } return; }
+      if (k !== lastKey) { if (lastKey) clear(lastKey); lastKey = k; lastAt = 0; }
+      if (force || Date.now() - lastAt > 20000) {
+        lastAt = Date.now();
+        fb.set(fb.ref(fb.db, 'gl/' + k + '/watch/' + userId), lastAt).catch(function () {});
+      }
+    } catch (e) {}
+  };
+  setInterval(function () { window._watchTick(false); }, 2000);
+  try { document.addEventListener('visibilitychange', function () { window._watchTick(true); }); } catch (e) {}
+  try { window.addEventListener('pagehide', function () { if (lastKey) { clear(lastKey); lastKey = ''; } }); } catch (e) {}
+})();
 // No-op kept (rather than deleted) so its several existing call sites stay harmless — just
 // clears any markers a stale/previous session may have left drawn before this change shipped.
 function _renderCircles() {
@@ -21778,6 +22013,8 @@ function startLocationSharing() {
     // Time only. A distance clause ("or every 300 ft") was tried first and at 60 mph it fired
     // every 3 s — measured, not guessed. _rpMoved is kept for diagnostics.
     var _gapMs = (window._huntOn && window._huntOn()) ? HUNT_REPORT_MS : REPORT_MOVE_MS;
+    // 1102: LIVE MODE -- someone in one of my crews has the map open: report every 3 s.
+    try { if (_gapMs > 3000 && window._crewWatched && window._crewWatched()) _gapMs = 3000; } catch (e) {}
     if (window._lastReportTs && !window._forceReport && _rpAge < _gapMs) return;
     window._forceReport = false;
     window._lastReportTs = now;
@@ -23588,7 +23825,7 @@ function listenUsers() {
             // the row carried one, a heading. It does not: spdH is the hide-my-speed flag, and the
             // course a phone computes never leaves it, so hdg is null and the glide's last leg
             // supplies the direction.
-            _animateMarker(userMarkers[uid], data.lng, data.lat, data.path, { fixTs: data.fixTs || data.ts || 0, remote: true, spd: (typeof data.spd === 'number') ? data.spd : null, hdg: null });
+            _animateMarker(userMarkers[uid], data.lng, data.lat, data.path, { fixTs: data.fixTs || data.ts || 0, remote: true, spd: (typeof data.spd === 'number') ? data.spd : null, hdg: (typeof data.hdg === 'number' && data.hdg >= 0) ? data.hdg : null });
             if (followUid === uid) _followRecenter(data.lng, data.lat);
           }
         } else if (!isMine && !isLive && Date.now() < (window._resumeSnapUntil || 0) && userMarkers[uid]._lastRep !== _rep) {

@@ -740,6 +740,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate, CLLocationManagerDelegate
             mgr.distanceFilter = kCLDistanceFilterNone
             return
         }
+        if bgMoving && crewWatched {
+            // LIVE MODE (1.0.23): someone is watching this phone drive -- a fix every ~30 ft.
+            mgr.desiredAccuracy = kCLLocationAccuracyBest
+            mgr.distanceFilter  = 10
+            return
+        }
         mgr.desiredAccuracy = bgMoving ? kCLLocationAccuracyNearestTenMeters : kCLLocationAccuracyHundredMeters
         mgr.distanceFilter  = bgMoving ? 25 : 50
     }
@@ -1103,6 +1109,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate, CLLocationManagerDelegate
         // This is a PATCH: an unknown speed must CLEAR the field, or the last moving speed outlives
         // the car stopping and a quiet row reads "signal lost while moving" for a parked phone.
         if loc.speed >= 0 { body["spd"] = Int((loc.speed * 2.23694).rounded()) } else { body["spd"] = NSNull() }
+        // 1.0.23: the direction of travel, degrees clockwise from north. A claim about now, so
+        // it is cleared when this fix has none (see the stale-route rule on PATCHed fields).
+        if loc.course >= 0 && loc.speed > 1 { body["hdg"] = Int(loc.course.rounded()) } else { body["hdg"] = NSNull() }
         // The settings ride along, so a viewer can tell "fine" from "about to go quiet".
         body["oss"] = settingsDict()
         // The route since the last report, so viewers animate the corners instead of cutting them.
@@ -1451,8 +1460,54 @@ class AppDelegate: UIResponder, UIApplicationDelegate, CLLocationManagerDelegate
     /// a heartbeat must never make a real fix look "too soon" to report.
     private var lastHeartbeatAt: Date = .distantPast
     private static let nativeReportMinInterval: TimeInterval = 10
+    /// 1.0.23 LIVE MODE: while anyone in one of this phone's crews has the map open (web 1102
+    /// stamps gl/<crew>/watch/<their device> every 20 s), a moving phone reports every 3 s.
+    private static let nativeReportWatchedInterval: TimeInterval = 3
+    private var crewWatched = false
+    private var lastWatchCheck: Date = .distantPast
+    /// One small read per crew, at most every 15 s, and only from a phone that is reporting.
+    private func refreshCrewWatched() {
+        if Date().timeIntervalSince(lastWatchCheck) < 15 { return }
+        lastWatchCheck = Date()
+        guard let cfg = nativeWriteConfig(),
+              let dbUrl = cfg["dbUrl"] as? String,
+              let apiKey = cfg["apiKey"] as? String,
+              let uid = cfg["uid"] as? String,
+              let rooms = cfg["rooms"] as? [String], !rooms.isEmpty else { return }
+        withAuthToken(apiKey: apiKey, rt: (cfg["rt"] as? String) ?? "") { [weak self] token in
+            guard let token = token else { return }
+            let group = DispatchGroup()
+            let lock = NSLock()
+            var seen = false
+            let cutoff = Date().timeIntervalSince1970 * 1000 - 60000
+            for room in rooms {
+                guard let u = URL(string: "\(dbUrl)/gl/\(room)/watch.json?auth=\(token)") else { continue }
+                var r = URLRequest(url: u); r.timeoutInterval = 10
+                group.enter()
+                URLSession.shared.dataTask(with: r) { data, _, _ in
+                    if let data = data, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        for (who, v) in o where who != uid {
+                            if let n = v as? NSNumber, n.doubleValue > cutoff { lock.lock(); seen = true; lock.unlock() }
+                        }
+                    }
+                    group.leave()
+                }.resume()
+            }
+            group.notify(queue: .main) {
+                guard let self = self else { return }
+                let was = self.crewWatched
+                self.crewWatched = seen
+                if was != seen {
+                    GLFlight.log("watched", ["on": seen ? 1 : 0])
+                    if UIApplication.shared.applicationState != .active { self.setLocationFidelity(foreground: false) }
+                }
+            }
+        }
+    }
     private func reportFixInBackground(_ loc: CLLocation, force: Bool = false, done: ((Bool) -> Void)? = nil) {
-        if !force && Date().timeIntervalSince(lastNativeReportAt) < Self.nativeReportMinInterval { done?(false); return }
+        if bgMoving { refreshCrewWatched() } else if crewWatched { crewWatched = false }
+        let minGap = (crewWatched && bgMoving) ? Self.nativeReportWatchedInterval : Self.nativeReportMinInterval
+        if !force && Date().timeIntervalSince(lastNativeReportAt) < minGap { done?(false); return }
         lastNativeReportAt = Date()
         // lastReportedAt is NOT stamped here any more: it now means "a write was confirmed" and
         // is set on HTTP success in writeFixNatively / wakeHeartbeat. Stamping it before a byte

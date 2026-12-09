@@ -40,7 +40,9 @@ if (a < 0 || b < 0) { console.error('could not extract _animateMarker'); process
 // the extraction crashing.
 const c0 = src.lastIndexOf('var EXTRAP_MIN_MPH', a);
 const constSrc = (c0 > 0 && a - c0 < 4000) ? src.slice(c0, a) : '';
-const fnSrc = constSrc + '\n' + src.slice(a, b);
+// 1102: the follow camera moved out of _animateMarker into _camFollowFrame; carry it along.
+const camSrc = (function () { const s0 = src.indexOf('function _camFollowFrame('); if (s0 < 0) return ''; let d = 0; for (let j = src.indexOf('{', s0); j < src.length; j++) { if (src[j] === '{') d++; else if (src[j] === '}' && --d === 0) return src.slice(s0, j + 1); } return ''; })();
+const fnSrc = constSrc + '\n' + src.slice(a, b) + '\n' + camSrc;
 {
   let parses = true; try { new Function(fnSrc); } catch (e) { parses = false; }
   check('extraction: EXTRAP_* constants + _animateMarker text parse on their own', parses, `${fnSrc.split('\n').length} lines`);
@@ -834,7 +836,7 @@ for (const [label, dE, dN, want] of [['north-east', 1000, 1000, 45], ['south-wes
 }
 
 // Extra guards on the text itself -- never the only check, see above.
-const fnOnly = src.slice(a, b);
+const fnOnly = src.slice(a, b) + '\n' + camSrc;
 check('source: own-dot calls pass no opts (two of them)', (src.match(/_animateMarker\(userMarkers\[userId\], lng, lat\);/g) || []).length === 2);
 check('source: _cadMs is fed in exactly one place, inside the accepted-interval block', (fnOnly.match(/marker\._cadMs = /g) || []).length === 1 && /if \(_mphR <= 150\) \{[^}]*marker\._cadMs = /s.test(fnOnly));
 check('source: 964 pacing, 965/966 returns and the teleport guard stand', /Math\.max\(700, Math\.min\(30000, _gap \* 1\.08\)\)/.test(fnOnly) && /_rGap > 300 && _rGap < 60000/.test(fnOnly) && /> 0\.05\) \{/.test(fnOnly) && /window\._resumeSnapUntil/.test(fnOnly));
