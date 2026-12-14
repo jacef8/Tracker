@@ -5782,7 +5782,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1102;
+var APP_BUILD = 1103;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -7200,7 +7200,7 @@ var MERGE_SKEW_MAX_S = 30;             // beyond this it is not a timing offset,
 var MERGE_SKEW_BOTH_FRESH_MS = 120000; // and both have to be genuinely current to earn it
 // Position error, the other reason two points differ. Capped so a pair of bad fixes cannot
 // merge two people who are really a block apart; 60 m covers ordinary phone GPS in a car.
-var MERGE_ACC_SLACK_CAP_M = 60;
+var MERGE_ACC_SLACK_CAP_M = 30;   // 1103: was 60 -- one poor fix merged next-door neighbours
 // 993: ceiling on the same-car allowance (about 2,600 ft) -- see the convoy rule in the pass.
 var MERGE_CONVOY_CAP_M = 800;
 // Screen-space overlap. A marker is 44px. 994: this used to be 54/76, which merged any dots that
@@ -8051,8 +8051,11 @@ function _updateMarkerGrouping(immediate) {
         // separate pins, nudged aside with a line back to their true spot by the spread pass. Only
         // when zoomed so far out that their dots are almost exactly on top of each other (8 px)
         // do they still combine -- that is the whole-state view where nudging misplaced Laura.
-        var _far = d > MERGE_PX_MAX_M;
-        var _scrJoin = _far ? (wasTogether ? 12 : 8) : (wasTogether ? MERGE_SCREEN_SPLIT_PX : MERGE_SCREEN_JOIN_PX);
+        // 1103: "crew members at different spots show merged into one pin" (Jace, 2026-12-14).
+        // Close-but-apart people (down the road, the next field) are no longer merged at 22 px;
+        // they stay their own pins and the spread pass sets them side by side with a line to
+        // the true spot. Only dots almost exactly on top of each other combine, at any distance.
+        var _scrJoin = wasTogether ? 12 : 8;
         if (_spx < _scrJoin) { union(a, b); continue; }
       } catch (_spe) {}
     }
@@ -8092,10 +8095,10 @@ function _updateMarkerGrouping(immediate) {
           // people are over MERGE_PX_MAX_M apart -- the spread pass moves single pins aside with a
           // callout line. Bubbles cannot be moved aside (their point marks the spot), so a bubble
           // touching anything still joins as before (1068).
-          if (A.ms.length === 1 && B.ms.length === 1) {
-            var _la = userMarkers[A.ms[0]]._ll, _lb = userMarkers[B.ms[0]]._ll;
-            if (metersApart(_la[1], _la[0], _lb[1], _lb[0]) > MERGE_PX_MAX_M) continue;
-          }
+          // 1103: a lone pin is never pulled into a bubble just because the shapes touch -- the
+          // spread pass moves the pin aside (a bubble stays put). Only two bubbles that would
+          // stack on each other still join (1068).
+          if (A.ms.length === 1 || B.ms.length === 1) continue;
           // Hysteresis as elsewhere: shapes that were one group stay one until there is a clear
           // 10 px gap between them, so a group on the edge cannot flicker.
           var was = A.ms.some(function (a) { return B.ms.some(function (b) { return window._prevGroupOf[a] && window._prevGroupOf[a] === window._prevGroupOf[b]; }); });
@@ -19979,6 +19982,13 @@ function initMap() {
 
   // ONE unified map click handler — measure > pin > parcels, no conflicts
   map.on('click', function(e) {
+    // 1103: a tap on a person's pin belongs to the pin (its own handler opens their card and
+    // follows them). It also reached the map underneath, which opened "rename this road" when
+    // the pin sat on a road (Jace, 2026-12-14, in the truck).
+    try {
+      var _tg = e && e.originalEvent && e.originalEvent.target;
+      if (_tg && _tg.closest && _tg.closest('.mapboxgl-marker') && !measureMode && !placeMode && !pinMode && !window._drawMode && !window._roadDrawMode) return;
+    } catch (_te) {}
     // 1028: tapping off a peeked hidden dot puts it away again (and closes its card).
     if (window._peekUid) { try { window._closeMemberSheet(); } catch (_) {} try { window._endPeek(); } catch (_) {} }
     // While placing a new pin, a map tap just repositions the pending pin (no button needed).
@@ -25581,25 +25591,49 @@ var STOP_MIN_MS   = 10 * 1000;           // catch a stop sign, not just a parkin
 // mph). 2.5 rejected those as "a crawl" and hid genuine stops (2026-08-22: three 5-6 min stops
 // on one drive, all implied 3.2-4.0 mph). Real driving gaps imply 40-75 mph, so 5 stays safe.
 var STOP_MAX_MPH  = 5;
-function _trailStops(pts) {
-  // A stop is a TIME GAP between two consecutive breadcrumbs — the device stops writing points
-  // while parked (writes are distance-gated at HIST_MIN_DIST_M), so a parked spell is never a
-  // cluster of nearby points; it's the last point rolling in, then a long pause, then the first
-  // point pulling away >50 m later. The OLD code scanned for spatial clusters (points within
-  // STOP_RADIUS_M of each other) which distance-gated history never produces, so it found NOTHING
-  // — that's why stop markers were missing. Detect the gap directly, with the same speed gate so a
-  // slow crawl through traffic (points still ticking over) doesn't read as a stop.
+function _trailStops(pts, live) {
+  // 1103: "when I stop and have the trails turned on, it doesn't always show the red stop
+  // indicator" (Jace, 2026-12-14). A stop used to be only a TIME GAP between two breadcrumbs.
+  // But the trail also takes in every live report (_seenFixes), and a parked phone keeps
+  // reporting small GPS wobbles, so there was never a gap and the stop was never found. And the
+  // stop you are sitting in had no "pulling away" point yet, so it never showed until you left.
+  // Now: any run of points that stays within STOP_RADIUS_M of where it began, for STOP_MIN_MS
+  // or more, is one stop at the middle of that run. The old gap case is kept (a lone point and
+  // then a long pause, with the same speed gate) for phones that write nothing while parked.
+  // `live` = {lat,lng,ts} of where the person is right now: if they are still inside the last
+  // run, that stop runs up to now and shows straight away.
   var stops = [];
-  if (!pts || pts.length < 2) return stops;
-  for (var i = 0; i < pts.length - 1; i++) {
-    var dur = (pts[i + 1].ts || 0) - (pts[i].ts || 0);
-    if (dur < STOP_MIN_MS) continue;
-    var disp = metersApart(pts[i].lat, pts[i].lng, pts[i + 1].lat, pts[i + 1].lng);
-    var mph = (disp / (dur / 1000)) * 2.23694;   // near-zero across a real stop; higher for a crawl
-    if (mph <= STOP_MAX_MPH) {
-      // Mark it where they sat (the point they arrived at), tagged with the dwell duration.
-      stops.push({ lat: pts[i].lat, lng: pts[i].lng, durMs: dur });
+  if (!pts || !pts.length) return stops;
+  var n = pts.length, i = 0;
+  while (i < n) {
+    var a = pts[i], j = i, sLat = a.lat, sLng = a.lng;
+    while (j + 1 < n && metersApart(a.lat, a.lng, pts[j + 1].lat, pts[j + 1].lng) <= STOP_RADIUS_M) {
+      j++; sLat += pts[j].lat; sLng += pts[j].lng;
     }
+    var endTs = pts[j].ts || 0;
+    if (j + 1 < n) {
+      // The pause before the first point outside the run counts too, if it was not driving.
+      var nx = pts[j + 1], gap = (nx.ts || 0) - endTs;
+      if (gap > 0) {
+        var mph = (metersApart(pts[j].lat, pts[j].lng, nx.lat, nx.lng) / (gap / 1000)) * 2.23694;
+        if (mph <= STOP_MAX_MPH) endTs = nx.ts;
+      }
+    } else if (live && isFinite(live.lat) && isFinite(live.lng) && live.ts > endTs
+               && metersApart(a.lat, a.lng, live.lat, live.lng) <= STOP_RADIUS_M) {
+      endTs = live.ts;   // still sitting here
+    }
+    var dur = endTs - (a.ts || 0);
+    var cnt = j - i + 1;
+    // A crawl through traffic stays inside the circle for a while too; a real stop barely moves
+    // from where it began. Only checked when there are several points to judge by.
+    var crawl = false;
+    // The first and last points are left out: they are often the roll-in and the pull-away.
+    if (cnt >= 5) {
+      var p1 = pts[i + 1], p2 = pts[j - 1];
+      if (p2.ts > p1.ts) crawl = (metersApart(p1.lat, p1.lng, p2.lat, p2.lng) / ((p2.ts - p1.ts) / 1000)) * 2.23694 > 2.5;
+    }
+    if (dur >= STOP_MIN_MS && !crawl) stops.push({ lat: sLat / cnt, lng: sLng / cnt, durMs: dur });
+    i = j + 1;
   }
   return stops;
 }
@@ -25862,7 +25896,15 @@ function _renderTrailLines() {
       // is a rendering nicety and would otherwise look like a fresh dwell at the marker.
       const stopsGeo = {
         type: 'FeatureCollection',
-        features: _trailStops(allPts).map(function (s) {
+        features: _trailStops(allPts, (function () {
+          // Where they are right now, so the stop they are sitting in shows before they leave.
+          try {
+            var _m = userMarkers[uid];
+            var _lt = _m && (_m._lastTs || _m._ts);
+            if (_m && _m._ll && _lt && now - _lt < 180000) return { lat: _m._ll[1], lng: _m._ll[0], ts: now };
+          } catch (e) {}
+          return null;
+        })()).map(function (s) {
           return {
             type: 'Feature',
             geometry: { type: 'Point', coordinates: [s.lng, s.lat] },

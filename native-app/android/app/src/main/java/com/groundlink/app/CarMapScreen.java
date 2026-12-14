@@ -64,6 +64,10 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
     // 1.5.12: Follow me and Heading up are their own buttons now. heading = the truck's last
     // direction of travel from this phone's GPS (degrees), -1 until it has moved.
     private boolean follow = false, headingUp = false, loggedTap = false;
+    /** 1.5.17: "I need to tap a pin and follow that person" (Jace, 2026-12-14). The uid the camera
+     *  is locked on, or null. Tapping that person again opens their Directions card; any view
+     *  button (Everyone / My picks / Follow me) lets go. */
+    private String followUid = null;
     private int orient = 0;     // 1.5.14: 0 North up, 1 Heading up, 2 3D view (heading up, tipped back)
     private double heading = -1, speedMph = 0;
     private long pausedUntil = 0;
@@ -238,6 +242,7 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
     /** 1.5.15: the Everyone / My picks / Follow me switch. Tapping the one that is already on
      *  after a drag brings the camera back. A new view starts on AUTO zoom. */
     private void setView(int v) {
+        if (followUid != null) { followUid = null; follow = !(v == 2); }   // let go of the person; force the switch below
         int cur = follow ? 2 : mode == MODE_PICKS ? 1 : 0;
         if (v == cur) {
             if (System.currentTimeMillis() < pausedUntil) resume(v == 2 ? "Back to you" : v == 1 ? "Back to your picks" : "Back to everyone");
@@ -329,8 +334,16 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         }
         if (map.inDock(x, y)) return;
         CarMapRenderer.Person p = map.hit(x, y);
-        if (p == null || p.me) return;
-        getScreenManager().push(new CarPersonScreen(getCarContext(), p.name, personLine(p, meOf()), p.lat, p.lng));
+        if (p == null) return;
+        if (p.me) { setView(2); map.drawNow(); return; }
+        if (p.uid != null && p.uid.equals(followUid)) {
+            getScreenManager().push(new CarPersonScreen(getCarContext(), p.name, personLine(p, meOf()), p.lat, p.lng));
+            return;
+        }
+        followUid = p.uid; follow = false; pausedUntil = 0; autoZoom = true;
+        String nm = p.name == null || p.name.trim().isEmpty() ? "them" : p.name;
+        toast("Following " + nm + ". Tap again for directions");
+        syncDock(); aimCamera(); map.drawNow();
     }
     private CarMapRenderer.Person meOf() { CarMapRenderer.Person me = null; for (CarMapRenderer.Person q : map.people) if (q.me) me = q; return me; }
     private String personLine(CarMapRenderer.Person p, CarMapRenderer.Person me) {
@@ -684,6 +697,17 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
                 aLat = la.get(la.size() / 2); aLng = ln.get(ln.size() / 2);
             }
             for (CarMapRenderer.Person p : ps) if (miles(aLat, aLng, p.lat, p.lng) <= 100) pts.add(new double[]{ p.lat, p.lng });
+        }
+        if (followUid != null) {
+            CarMapRenderer.Person f = null;
+            for (CarMapRenderer.Person p : ps) if (followUid.equals(p.uid)) f = p;
+            if (f != null) {
+                double z = !autoZoom ? manualZ : 15;
+                float top = map.freeTop(), bot = map.freeBottom();
+                map.aimAt(f.lat, f.lng, z, map.freeX(), top + (bot - top) * 0.5f);
+                return;
+            }
+            followUid = null;   // they left the map (hidden, gone quiet) -- back to the normal view
         }
         if (follow && me != null) {
             // 1.5.15: Follow me is just you, close in (lower on screen with Heading up / 3D, to see
