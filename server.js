@@ -1313,6 +1313,56 @@ async function retentionPass() {
 }
 setInterval(function () { retentionPass().catch(function (e) { console.error('retention:', e.message); }); },
             24 * 60 * 60 * 1000).unref();
+
+// ─── LIVE TRAIL CLEANUP (1104) ───────────────────────────────────────────────────
+// gl/<crew>/trails/<uid> is the on-map breadcrumb line, kept 12 hours (TRAIL_KEEP_MS in the
+// app). The phones used to trim their own trail, but that quietly stopped after Nov 22 and the
+// family crew grew to 22 MB / 240,000 points -- every open downloaded and parsed over a megabyte,
+// freezing phones for 1.4 s at a time (diag .slow, 2026-12-14). The server owns it now.
+// Keys are push ids (iOS writes pushKey(ts)), so key order is time order: delete everything
+// whose key sorts before the push-id prefix of "12 hours ago", in batches, without reading the
+// rest. This is NOT Location History (glh/), which keeps its own 30-day rule above.
+const LIVE_TRAIL_KEEP_MS = 12 * 60 * 60 * 1000;
+const PUSH_CHARS = '-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz';
+function pushPrefix(ms) {
+  let s = '';
+  for (let i = 0; i < 8; i++) { s = PUSH_CHARS.charAt(ms % 64) + s; ms = Math.floor(ms / 64); }
+  return s;
+}
+let _trailPruneBusy = false;
+async function liveTrailPrune() {
+  if (!adminDb || _trailPruneBusy) return;
+  _trailPruneBusy = true;
+  let removed = 0;
+  try {
+    const cut = pushPrefix(Date.now() - LIVE_TRAIL_KEEP_MS);
+    const tok = (await fcmAdmin.app().options.credential.getAccessToken()).access_token;
+    const shallow = async function (p) {
+      const r = await fetch(DB_URL + '/' + p + '.json?shallow=true&access_token=' + tok);
+      return Object.keys((await r.json()) || {});
+    };
+    for (const crew of await shallow('gl')) {
+      if (crew.charAt(0) === '_') continue;
+      for (const uid of await shallow('gl/' + crew + '/trails')) {
+        const ref = adminDb.ref('gl/' + crew + '/trails/' + uid);
+        for (let pass = 0; pass < 200; pass++) {            // 200 x 2000 = 400k max per run
+          const snap = await ref.orderByKey().endAt(cut).limitToFirst(2000).once('value');
+          const keys = Object.keys(snap.val() || {});
+          if (!keys.length) break;
+          const del = {};
+          for (const k of keys) del[k] = null;
+          await ref.update(del);
+          removed += keys.length;
+          if (keys.length < 2000) break;
+        }
+      }
+    }
+  } catch (e) { console.error('trail-prune:', e.message); }
+  finally { _trailPruneBusy = false; }
+  if (removed) console.log('trail-prune: removed ' + removed + ' trail points older than 12 h');
+}
+setInterval(function () { liveTrailPrune(); }, 10 * 60 * 1000).unref();
+setTimeout(function () { liveTrailPrune(); }, 60 * 1000).unref();
 setTimeout(function () { retentionPass().catch(function (e) { console.error('retention:', e.message); }); }, 5 * 60 * 1000).unref();
 
 // Freshen a whole Crew at once — what the app calls when you open a map and start looking at
