@@ -5811,7 +5811,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1106;
+var APP_BUILD = 1107;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -23250,7 +23250,26 @@ function listenUsers() {
   // noGps:true, so a genuine position carrying that flag means the flag is left over -- the iOS
   // reporter PATCHes, so a noGps set during one failed launch is never cleared by the hundreds of
   // good fixes that follow. See the field audit in AppDelegate.
-  function _settleMemberRow(d) {
+  // 1107: a phone whose CLOCK runs fast stamps its fixes in the future, so it looked "Live" (and
+  // kept its last speed) for minutes after it stopped sending. Seen 2026-12-15: J's iPhone ran
+  // ~2.7 min fast; his pin sat still on Torreya Park Rd marked Live at 45 mph. A time stamp more
+  // than 20 s ahead of this device's clock is replaced by when the row ARRIVED here, held for as
+  // long as that same stamp keeps coming back, so its age counts up from when we actually got it.
+  window._futureTs = window._futureTs || {};
+  function _clampFutureTs(d, uid) {
+    if (!d || !uid) return;
+    var now = Date.now();
+    ['fixTs', 'ts', 'hbTs'].forEach(function (f) {
+      var v = d[f]; if (typeof v !== 'number') return;
+      var key = uid + '|' + f, seen = window._futureTs[key];
+      if (seen && seen.raw === v) { d[f] = seen.at; return; }   // same stamp again: keep its arrival
+      if (v <= now + 20000) { if (seen) delete window._futureTs[key]; return; }
+      window._futureTs[key] = { raw: v, at: now };
+      d[f] = now;
+    });
+  }
+  function _settleMemberRow(d, uid) {
+    try { _clampFutureTs(d, uid); } catch (e) {}
     try {
       if (d && d.noGps && typeof d.lat === 'number' && typeof d.lng === 'number' && (d.lat !== 0 || d.lng !== 0)) {
         d.noGps = false;
@@ -23261,7 +23280,7 @@ function listenUsers() {
 
   function _processUsersSnapInner(snap) {
     const allUsers = snap.val() || {};
-    try { Object.keys(allUsers).forEach(function (k) { _settleMemberRow(allUsers[k]); }); } catch (e) {}
+    try { Object.keys(allUsers).forEach(function (k) { _settleMemberRow(allUsers[k], k); }); } catch (e) {}
     const now = Date.now();
     // The last position we BELIEVED for each member, for the coarse-fix hold in the row loop
     // below: uid -> { lat, lng, acc (FEET, as on the row), ts (the fix's own clock), heldSince
