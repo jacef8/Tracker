@@ -141,6 +141,9 @@ if (mode === 'submitversion') {
   // Per-version release notes. Falls back to a generic line for a version with none written,
   // rather than re-sending an older version's list as though it were new.
   const NOTES = {
+    '1.0.24': [
+      '- Your trail line now records your whole drive while GroundLink is in the background, not just the parts without signal',
+    ],
     '1.0.23': [
       '- Live mode: while someone in your crew has the map open, your phone shares where you are every few seconds while you drive, so they see you where you are now',
       '- Your direction of travel is shared, so your pin moves the right way as soon as the map opens',

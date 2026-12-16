@@ -1357,20 +1357,32 @@ async function liveTrailPrune() {
         }
       }
     }
-    // 1105: Location History (glh/) is retired. Phones on the new build stop writing it; older
-    // builds and the iPhone app may still add a few points, so delete whatever is there, one
-    // day node at a time.
+    // 1105/1106: glh/ (the old 30-day Location History) is now a 2-hour buffer. Only the iPhone
+    // writes it -- its background writer's one route out while the app is frozen -- and the map
+    // draws trails from it. Delete whole days older than yesterday, and within the rest every
+    // point before the cut (REST POST keys are push ids, so key order is time order).
+    const oldDay = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
     for (const crew of await shallow('glh')) {
       for (const uid of await shallow('glh/' + crew)) {
         for (const day of await shallow('glh/' + crew + '/' + uid)) {
-          await adminDb.ref('glh/' + crew + '/' + uid + '/' + day).remove();
-          histDays++;
+          const dref = adminDb.ref('glh/' + crew + '/' + uid + '/' + day);
+          if (day < oldDay) { await dref.remove(); histDays++; continue; }
+          for (let pass = 0; pass < 50; pass++) {
+            const snap = await dref.orderByKey().endAt(cut).limitToFirst(2000).once('value');
+            const keys = Object.keys(snap.val() || {});
+            if (!keys.length) break;
+            const del = {};
+            for (const k of keys) del[k] = null;
+            await dref.update(del);
+            removed += keys.length;
+            if (keys.length < 2000) break;
+          }
         }
       }
     }
   } catch (e) { console.error('trail-prune:', e.message); }
   finally { _trailPruneBusy = false; }
-  if (removed || histDays) console.log('trail-prune: removed ' + removed + ' trail points older than 2 h, ' + histDays + ' history day(s)');
+  if (removed || histDays) console.log('trail-prune: removed ' + removed + ' points older than 2 h, ' + histDays + ' old history day(s)');
 }
 setInterval(function () { liveTrailPrune(); }, 10 * 60 * 1000).unref();
 setTimeout(function () { liveTrailPrune(); }, 60 * 1000).unref();

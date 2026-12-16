@@ -1277,15 +1277,18 @@ class AppDelegate: UIResponder, UIApplicationDelegate, CLLocationManagerDelegate
                     done?(false)
                     return
                 }
+                // 1.0.24: this fix's trail points ALWAYS go to the crew's live trail. Before, they
+                // were kept only when sending failed (offline), so with signal a backgrounded
+                // iPhone wrote no live trail at all -- its route reached the map only through the
+                // 30-day history, and when that was retired (web 1105) J's trail went blank.
+                if !qPts.isEmpty { self?.enqueueTrail(qPts) }
                 if !failed {
                     // Only now is this fix "reported": every room took it. A failed one stays in
                     // the persisted record as unsent and the next wakeHeartbeat re-sends it.
                     self?.lastReportedAt = Date()
                     self?.markLastFixSent(fixTs: fixTs)
-                    // Signal is back: send the trail kept while it was gone.
+                    // Send the kept trail: this fix's points, plus any saved while offline.
                     self?.flushTrailQueue(dbUrl: dbUrl, token: token, uid: uid, circles: circles, histOn: histOn)
-                } else if !qPts.isEmpty {
-                    self?.enqueueTrail(qPts)
                 }
                 self?.writeDone()
                 self?.endBackgroundTaskIfNeeded()
