@@ -4016,7 +4016,7 @@ window._timedOnValue = function (orig) {
          asked. Now the date drives everything, and TODAY merges both stores. -->
     <input id="qt-date-input" type="date" onchange="window._loadTrailRange()" style="width:100%;box-sizing:border-box;padding:9px 11px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:13px;margin-bottom:10px" />
     <!-- Adjustable window (today only — a past date is inherently the whole day). -->
-    <div id="qt-hours-row" style="display:flex;gap:6px;margin-bottom:10px">
+    <div id="qt-hours-row" style="display:none;gap:6px;margin-bottom:10px">
       <button class="qt-hr" data-h="3" onclick="window._setTrailHours(3)">3h</button>
       <button class="qt-hr" data-h="6" onclick="window._setTrailHours(6)">6h</button>
     </div>
@@ -4574,7 +4574,7 @@ window._timedOnValue = function (orig) {
        isn't currently live/visible on the map, so picking a Circle + member is unavoidable,
        but the actual recent-vs-a-past-day range picker lives in ONE place now, not two. -->
   <div id="trk-history-pane" style="display:none;overflow-y:auto;flex:1">
-    <div style="padding:8px 12px 6px;border-bottom:1px solid var(--border);font-size:11px;color:var(--muted)">Where a crew member has been — recently, or on a past day. Built from the positions their phone already sent, so nothing has to be recorded. Kept 30 days, and only for members who have <b>Keep my trail</b> on in their Settings.</div>
+    <div style="padding:8px 12px 6px;border-bottom:1px solid var(--border);font-size:11px;color:var(--muted)">Where a crew member has been in the last 2 hours. Older trail is deleted automatically.</div>
     <div style="padding:12px;display:flex;flex-direction:column;gap:8px">
       <select id="hist-circle-pick" onchange="window._historyCircleChanged()" style="width:100%;padding:10px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:13px"></select>
       <select id="hist-member-pick" style="width:100%;padding:10px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:13px"></select>
@@ -5394,7 +5394,7 @@ window._timedOnValue = function (orig) {
       <div style="display:flex;align-items:center;gap:10px"><svg class="licon" style="color:var(--accent);flex-shrink:0"><use href="#ic-rain"/></svg><div><div style="font-size:14px;font-weight:600;color:var(--text)">Battery saver</div><div style="font-size:11px;color:var(--muted);margin-top:2px">When you sit still a while, ease off GPS &amp; send a slow heartbeat. Moving wakes it instantly.</div></div></div>
       <span id="set-battsaver-pill" style="font-size:11px;font-weight:800;padding:4px 10px;border-radius:20px;background:var(--border);color:var(--muted);white-space:nowrap">ON</span>
     </div>
-    <div onclick="_setToggleHistory()" style="display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px 14px;cursor:pointer;margin-bottom:8px;-webkit-tap-highlight-color:transparent">
+    <div onclick="_setToggleHistory()" style="display:none !important;align-items:center;justify-content:space-between;gap:10px;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px 14px;cursor:pointer;margin-bottom:8px;-webkit-tap-highlight-color:transparent">
       <div style="display:flex;align-items:center;gap:10px"><svg class="licon" style="color:var(--accent);flex-shrink:0"><use href="#ic-history"/></svg><div><div style="font-size:14px;font-weight:600;color:var(--text)">Keep my trail</div><div style="font-size:11px;color:var(--muted);margin-top:2px">Record where you go so you and your Crew can look back on any day (kept 30 days)</div></div></div>
       <span id="set-history-pill" style="font-size:11px;font-weight:800;padding:4px 10px;border-radius:20px;background:var(--border);color:var(--muted);white-space:nowrap">OFF</span>
     </div>
@@ -5788,7 +5788,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1104;
+var APP_BUILD = 1105;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -11594,7 +11594,11 @@ window._locReason = function (oss) {
     if (!oss || typeof oss !== 'object') return '';
     // Evidence first. bgFixes counts fixes their phone produced with the app closed, so a
     // positive count settles the question no setting can: background sharing works.
-    if (oss.bgFixes > 0 && oss.bgFixAt && (Date.now() - oss.bgFixAt) < 60 * 60 * 1000) return '';
+    // 1105: ...unless the phone is on "While Using" or Low Power Mode. iPhone still hands such a
+    // phone the odd region/visit wake-up, which counted as proof and hid the warning while Page's
+    // pin sat 16 minutes stale in a moving truck (Outkasts, 2026-12-15).
+    var _weak = (oss.locWhenInUse && !oss.locAlways) || oss.lowPower;
+    if (!_weak && oss.bgFixes > 0 && oss.bgFixAt && (Date.now() - oss.bgFixAt) < 60 * 60 * 1000) return '';
     if (oss.locRunning === false) return 'Background location isn’t running on their phone';
     if (oss.locServices === false) return 'Location Services are turned off on their phone';
     if (oss.locDenied) return 'GroundLink isn\u2019t allowed to use their location';
@@ -11633,7 +11637,8 @@ window._locProblems = function () {
   if (!s) return out;
   // Same rule as _locReason: if their phone is actually reporting from the background, do not
   // interrupt them about a setting, however it reads.
-  if (s.bgFixes > 0 && s.bgFixAt && (Date.now() - s.bgFixAt) < 60 * 60 * 1000) return out;
+  var _weak = (s.locWhenInUse && !s.locAlways) || s.lowPower;   // 1105: see _locReason
+  if (!_weak && s.bgFixes > 0 && s.bgFixAt && (Date.now() - s.bgFixAt) < 60 * 60 * 1000) return out;
   if (s.locDenied) {
     out.push({ k: 'denied', t: 'GroundLink cannot see your location',
                f: 'Settings › GroundLink › Location › Always' });
@@ -11643,6 +11648,10 @@ window._locProblems = function () {
                   ? 'Your iPhone turned off background sharing'
                   : 'Your location stops when your phone locks',
                f: 'Settings › GroundLink › Location › Always' });
+  }
+  if (s.lowPower) {
+    out.push({ k: 'lowPower', t: 'Low Power Mode pauses your location',
+               f: 'Settings › Battery › Low Power Mode OFF' });
   }
   if (s.precise === false) {
     out.push({ k: 'precise', t: 'Your location is only accurate to about a mile',
@@ -13468,24 +13477,7 @@ function _setToggleHistory() {
 // this project), so prune day-nodes older than HIST_MAX_AGE_DAYS on launch. Not a hard
 // guarantee — it only runs when someone's client actually launches and reaches this circle —
 // but bounds growth for the common case without adding new backend infrastructure.
-function _sweepOldHistory() {
-  try {
-    if (!db) return;
-    var circles = _getCircles(); // gl_circles in localStorage — same source headless.html reads
-    var cutoff = Date.now() - HIST_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
-    Object.keys(circles).forEach(function (circleKey) {
-      fbOnValue(fbRef(db, 'glh/' + circleKey + '/' + userId), function (snap) {
-        var byDate = snap.val() || {};
-        Object.keys(byDate).forEach(function (dateStr) {
-          var dayMs = Date.parse(dateStr + 'T00:00:00');
-          if (!isNaN(dayMs) && dayMs < cutoff) {
-            fbRemove(fbRef(db, 'glh/' + circleKey + '/' + userId + '/' + dateStr));
-          }
-        });
-      }, { onlyOnce: true });
-    });
-  } catch (e) {}
-}
+function _sweepOldHistory() {}   // 1105: history retired; the server deletes any glh/ left behind
 // ── Place Alerts: geofence detection ────────────────────────────────
 // Places are cached per-circle via one LIVE subscription (not re-queried per fix — that would
 // hammer Firebase on every single GPS fix). window._placesCache[circleKey] mirrors
@@ -13653,7 +13645,7 @@ window.__nativeWriteConfig = function () {
       // For the native iOS background reporter's trail writes (glh/<crew>/<uid>/<date>): which
       // rooms are Crews (history is crew-only) and whether this person keeps their trail on.
       circles: (function () { try { return Object.keys(_getCircles() || {}); } catch (e) { return []; } })(),
-      hist: (function () { try { return localStorage.getItem('gl_history_on') === '1' ? 1 : 0; } catch (e) { return 0; } })(),
+      hist: 0,   // 1105: Location History retired
       // The signed-in session, so the native writer authenticates as this person rather than as
       // a throwaway anonymous account the database rules reject.
       rt: (function () { try { var u = window._fb && window._fb.auth && window._fb.auth.currentUser; return (u && u.refreshToken) || ''; } catch (e) { return ''; } })(),
@@ -17934,9 +17926,9 @@ function enterMap(name, group, uid) {
       }
       // Restore location-history setting — gl_history_on is also read directly by
       // headless.html (the separate background bridge), so keep this exact key in sync.
-      historyOn = localStorage.getItem('gl_history_on') === '1';
+      historyOn = false;   // 1105: Location History is retired; headless.html and the iPhone read this key
+      try { localStorage.setItem('gl_history_on', '0'); } catch (e4) {}
       try { if (typeof _setPill === 'function') _setPill('set-history-pill', historyOn); } catch (e2) {}
-      try { if (typeof _sweepOldHistory === 'function') _sweepOldHistory(); } catch (e3) {}
     } catch(e) {}
     initMap();
     // iOS sometimes renders the GL canvas blank when the map is built while an
@@ -20940,7 +20932,7 @@ function clearUnreadPins() {
 // Two names for one value on purpose: they answer different questions and can diverge later
 // (drawing less than is retained is reasonable; the reverse is not).
 const TRAIL_DRAW_MS = 2 * 60 * 60 * 1000;  // on-map line window
-const TRAIL_KEEP_MS = 12 * 60 * 60 * 1000;  // retention for gl/<room>/trails/<uid>. 1052: 12 h -- "I would never need a trail more than 8 to 12 hours old" (Jace)
+const TRAIL_KEEP_MS = 2 * 60 * 60 * 1000;   // 1105: 2 h ("2 hrs max", Jace 2026-12-15); enforced by server.js. Before:  retention for gl/<room>/trails/<uid>. 1052: 12 h -- "I would never need a trail more than 8 to 12 hours old" (Jace)
 const TRAIL_MIN_DIST_M = 5;          // only log if moved > 5 meters
 // 1052: and no closer together than this. Background fixes arrive every SECOND while driving, and
 // every one became a trail point -- Max's phone wrote 13,451 in 11 hours. A line on the map needs
@@ -22302,60 +22294,10 @@ function startLocationSharing() {
       }
     }
 
-    // Location history: independent of breadcrumbsOn/groupName — fans out to every circle the
-    // user belongs to (reusing _circleKeys, already computed above for the live-position
-    // fan-out), day-bucketed so the viewer never needs a range query, just one day node. Coarser
-    // distance filter than breadcrumbs (HIST_MIN_DIST_M) since this is "where was I today", not
-    // a smooth live trail — keeps each day's point count small with no server-side retention job.
-    // Location History defaults ON once you're in a Crew — but only if you've never chosen.
-    //
-    // It was opt-in per device and defaulted off, so a Crew member could be shared live for
-    // months with nothing recorded, and nobody realised until they went looking for a past
-    // drive that was never saved. Resolved lazily rather than at startup because Crew
-    // membership isn't known yet when settings load.
-    //
-    // A stored '0' is a deliberate opt-out and is never overridden — only a genuinely unset
-    // key (null) is treated as "not yet decided". The toast is deliberate too: quietly starting
-    // to record where someone goes is not something to do without telling them.
-    if (!historyOn && _circleKeys.length) {
-      try {
-        if (localStorage.getItem('gl_history_on') === null) {
-          historyOn = true;
-          localStorage.setItem('gl_history_on', '1');
-          try { if (typeof _setPill === 'function') _setPill('set-history-pill', true); } catch (e) {}
-          try { toast('Your trail is on — your Crew can see where you\'ve been. Turn it off in Settings.', 6000); } catch (e) {}
-          try { window._evt('location history auto-enabled (Crew member, no prior choice)'); } catch (e) {}
-        }
-      } catch (e) {}
-    }
-    if (historyOn && _circleKeys.length) {
-      const hAccM = accuracy || 0;
-      const hGoodAccuracy = hAccM > 0 && hAccM <= TRAIL_MAX_ACC_M;
-      const hDistM = lastHistoryPos
-        ? metersApart(lastHistoryPos.lat, lastHistoryPos.lng, lat, lng) : Infinity;
-      const hMoved = hDistM > _histMinDistM(window._lastSpeedMph, hAccM);
-      let hPlausible = true;
-      if (lastHistoryPos && lastHistoryTs) {
-        const hDtSec = Math.max(1, (now - lastHistoryTs) / 1000);
-        const hMph = (hDistM / hDtSec) * 2.23694;
-        if (hMph > TRAIL_MAX_MPH) hPlausible = false;
-      }
-      if (hMoved && hGoodAccuracy && hPlausible) {
-        lastHistoryPos = { lat, lng };
-        lastHistoryTs = now;
-        const dateStr = new Date(now).toLocaleDateString('en-CA'); // yyyy-mm-dd, local date
-        for (var _hi = 0; _hi < _circleKeys.length; _hi++) {
-          // glh/ (top level), NOT gl/<room>/history. History is the single heaviest thing the app
-          // stores — 1.1 MB of the 1.5 MB tree within one day of defaulting it on — and the home
-          // screen keeps a listener on the whole gl/ tree. Keeping history inside gl/ meant every
-          // device re-downloaded, re-parsed and re-rendered a tree that is mostly history it never
-          // displays, on every write from anyone. glh/ is only ever read by the Trail sheet, on
-          // demand, for one person and one day at a time.
-          _writeRun(`glh/${_circleKeys[_hi]}/${userId}/${dateStr}`, _fixPayload.path,
-                    { lat: lat, lng: lng, ts: now, acc: Math.round(hAccM) });
-        }
-      }
-    }
+    // 1105: Location History (glh/<crew>/<uid>/<date>, 30 days) is no longer recorded. "We don't
+    // need 30 days of history. 2 hrs max" (Jace, 2026-12-15). The live trail above covers the last
+    // 2 hours, and every crew open used to download this person's whole 30 days per crew (17 MB
+    // each on Jace's phone) just to find old days to delete.
 
     // Keyed by room (not a page-lifetime-once flag) and guarded on `map`/`groupName` actually
     // existing — a GPS fix can now legitimately arrive before any room is entered at all (the
@@ -25813,6 +25755,7 @@ window._noteSeenFix = function (uid, data) {
 // 983: today's History points for one person, fetched at most once a minute and redrawn on arrival.
 window._histTrailCache = window._histTrailCache || {};
 function _histTrailFor(uid) {
+  return [];   // 1105: Location History retired -- the live trail is the whole story now
   var c = window._histTrailCache[uid];
   var F = window._fb;
   if (!(c && (c.loading || Date.now() - c.at < 60000)) && F && F.get && typeof groupName !== 'undefined' && groupName) {
@@ -32666,7 +32609,7 @@ window._openHistoryForMember = function (uid, name, circleKey) {
     // broken feature. One shallow read; falls back to the retention window if it fails.
     try {
       dateInput.min = new Date(Date.now() - HIST_MAX_AGE_DAYS * 86400000).toLocaleDateString('en-CA');
-      if (isCrew && window._fb && window._fb.get) {
+      if (false) {   // 1105: no history to floor the picker on
         // Same person-vs-device id split as the loader below — check every id they could be
         // filed under, or the picker floors at today for anyone who is signed in.
         Promise.all(window._historyUidsFor(uid).map(function (u) {
@@ -32799,7 +32742,7 @@ window._setTrailHours = function (h) {
 window._styleTrailChips = function (isToday) {
   try {
     var row = document.getElementById('qt-hours-row'); if (!row) return;
-    row.style.display = isToday ? 'flex' : 'none';
+    row.style.display = 'none';   // 1105: one fixed 2-hour window, nothing to choose
     row.querySelectorAll('.qt-hr').forEach(function (b) {
       var on = String(window._trailHours || 0) === b.getAttribute('data-h');
       b.style.cssText = 'flex:1;padding:8px 0;border-radius:9px;font-size:12px;font-weight:800;cursor:pointer;border:1px solid ' +
@@ -32849,10 +32792,7 @@ window._loadTrailRange = function () {
     for (var i = 0; i < arrs.length; i++) if (arrs[i].length > b.length) b = arrs[i];
     return b;
   };
-  var histP = Promise.all(_uids.map(function (u) {
-    return F.get(F.ref(F.db, 'glh/' + ctx.room + '/' + u + '/' + dateStr))
-      .then(function (s) { return toPts(s.val()); }).catch(function () { return []; });
-  })).then(_best);
+  var histP = Promise.resolve([]);   // 1105: Location History retired
   // The live trail is a rolling window with no date bucket, so it only belongs to today.
   var trailP = isToday
     ? Promise.all(_uids.map(function (u) {
@@ -32888,7 +32828,7 @@ window._loadTrailRange = function () {
     // Adjustable window: for TODAY, an hours chip narrows the view to the trailing N hours
     // ending now. Past dates are always the whole day (the chips are hidden there).
     try { window._styleTrailChips(true); } catch (e) {}
-    var _hrs = window._trailHours === 3 ? 3 : 6;
+    var _hrs = 2;   // 1105: trails are kept 2 hours
     if (_hrs > 0) pts = pts.filter(function (p) { return p.t >= now - _hrs * 3600000; });
     var label = dateStr;
     if (pts.length >= 2) {

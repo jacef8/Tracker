@@ -651,12 +651,12 @@ await T.win._talkLoadDetail();
     big:   { people: [{ uid: 'd', name: 'D', sharing: true, ts: 1 }, { uid: 'e', name: 'E', sharing: true, ts: 2 }] },
   };
   F.win._renderHomeAnchor();
-  const order = [...F.el('ha-rows').innerHTML.matchAll(/_openCrew\('([^']+)'\)/g)].map((m) => m[1]);
+  const order = [...F.el('ha-rows').innerHTML.matchAll(/_openCrew\('([^']+)'[,)]/g)].map((m) => m[1]);
   check('most sharing first, then the fresher of a tie, then a tie by name', order.join(',') === 'big,mid,alpha,zeta', order.join(','));
   check('the crew\'s freshest person decides the tie, sharing or not (mid carries ts 5000)', order[1] === 'mid', '');
   check('ring counts the five distinct sharing people (c2 is not sharing)', F.ring() === '5', F.ring());
   F.win._renderHomeAnchor();
-  const again = [...F.el('ha-rows').innerHTML.matchAll(/_openCrew\('([^']+)'\)/g)].map((m) => m[1]);
+  const again = [...F.el('ha-rows').innerHTML.matchAll(/_openCrew\('([^']+)'[,)]/g)].map((m) => m[1]);
   check('same order on the next render', again.join(',') === order.join(','), again.join(','));
 }
 

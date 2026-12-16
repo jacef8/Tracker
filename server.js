@@ -1322,7 +1322,7 @@ setInterval(function () { retentionPass().catch(function (e) { console.error('re
 // Keys are push ids (iOS writes pushKey(ts)), so key order is time order: delete everything
 // whose key sorts before the push-id prefix of "12 hours ago", in batches, without reading the
 // rest. This is NOT Location History (glh/), which keeps its own 30-day rule above.
-const LIVE_TRAIL_KEEP_MS = 12 * 60 * 60 * 1000;
+const LIVE_TRAIL_KEEP_MS = 2 * 60 * 60 * 1000;   // 1105: 2 h ("2 hrs max", Jace 2026-12-15)
 const PUSH_CHARS = '-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz';
 function pushPrefix(ms) {
   let s = '';
@@ -1333,7 +1333,7 @@ let _trailPruneBusy = false;
 async function liveTrailPrune() {
   if (!adminDb || _trailPruneBusy) return;
   _trailPruneBusy = true;
-  let removed = 0;
+  let removed = 0, histDays = 0;
   try {
     const cut = pushPrefix(Date.now() - LIVE_TRAIL_KEEP_MS);
     const tok = (await fcmAdmin.app().options.credential.getAccessToken()).access_token;
@@ -1357,9 +1357,20 @@ async function liveTrailPrune() {
         }
       }
     }
+    // 1105: Location History (glh/) is retired. Phones on the new build stop writing it; older
+    // builds and the iPhone app may still add a few points, so delete whatever is there, one
+    // day node at a time.
+    for (const crew of await shallow('glh')) {
+      for (const uid of await shallow('glh/' + crew)) {
+        for (const day of await shallow('glh/' + crew + '/' + uid)) {
+          await adminDb.ref('glh/' + crew + '/' + uid + '/' + day).remove();
+          histDays++;
+        }
+      }
+    }
   } catch (e) { console.error('trail-prune:', e.message); }
   finally { _trailPruneBusy = false; }
-  if (removed) console.log('trail-prune: removed ' + removed + ' trail points older than 12 h');
+  if (removed || histDays) console.log('trail-prune: removed ' + removed + ' trail points older than 2 h, ' + histDays + ' history day(s)');
 }
 setInterval(function () { liveTrailPrune(); }, 10 * 60 * 1000).unref();
 setTimeout(function () { liveTrailPrune(); }, 60 * 1000).unref();
