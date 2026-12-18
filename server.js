@@ -2361,6 +2361,135 @@ app.use(express.static(path.join(__dirname, 'public'), {
     }
   }
 }));
+// ── TRIPS: destination + arrival time (1112) ──────────────────────────────────────────────
+// "people put in their destination ... see where they are on the route and how much longer
+// they have, estimated arrival time" (Jace, 2026-12-18). The phone that sets a trip writes
+// gl/_trips/<deviceUid> = { uid, name, place, lat, lng, set, crews:{crew:1} }. Everything else
+// happens HERE, so it keeps working while the traveller's app is closed in a pocket:
+//   - every 20 s, read that device's live row, and every couple of minutes (or after it has
+//     moved) ask Mapbox for the drive: miles left, minutes left, arrival time, the route line;
+//   - write that to gl/<crew>/users/<uid>/dest in each crew, where every map already listens;
+//   - within about 300 ft of the place: tell the crew "<name> arrived at <place>" and end it.
+// Running-late alerts were deliberately left out (Jace). Trips older than 12 h end by themselves.
+const TRIP_ARRIVE_M = 92;            // ~300 ft
+const TRIP_AWAY_M = 400;             // must have been this far away once before an arrival counts
+const TRIP_MAX_MS = 12 * 3600 * 1000;
+let _tripMapboxTok = '';
+try {
+  const _ix = require('fs').readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
+  const _m = _ix.match(/window\.MAPBOX_TOKEN\s*=\s*"([^"]+)"/);
+  _tripMapboxTok = process.env.MAPBOX_TOKEN || (_m && _m[1]) || '';
+} catch (e) {}
+const _trips = {};                   // uid -> { t: trip, last: {lat,lng,at}, route: {...}, away: bool }
+function _tripDist(aLat, aLng, bLat, bLng) {
+  const R = 6371000, r = Math.PI / 180;
+  const dLa = (bLat - aLat) * r, dLo = (bLng - aLng) * r;
+  const x = Math.sin(dLa / 2) ** 2 + Math.cos(aLat * r) * Math.cos(bLat * r) * Math.sin(dLo / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+async function _tripRoute(fromLat, fromLng, toLat, toLng) {
+  if (!_tripMapboxTok) return null;
+  const url = 'https://api.mapbox.com/directions/v5/mapbox/driving-traffic/' +
+    fromLng.toFixed(6) + ',' + fromLat.toFixed(6) + ';' + toLng.toFixed(6) + ',' + toLat.toFixed(6) +
+    '?geometries=geojson&overview=simplified&access_token=' + encodeURIComponent(_tripMapboxTok);
+  try {
+    const j = await (await fetch(url)).json();
+    const rt = j && j.routes && j.routes[0];
+    if (!rt) return null;
+    let co = (rt.geometry && rt.geometry.coordinates) || [];
+    if (co.length > 300) { const step = Math.ceil(co.length / 300); co = co.filter(function (c, i) { return i % step === 0 || i === co.length - 1; }); }
+    return { m: rt.distance, s: rt.duration, line: co.map(function (c) { return [+c[0].toFixed(5), +c[1].toFixed(5)]; }) };
+  } catch (e) { return null; }
+}
+async function _tripEnd(uid, why, arrived) {
+  const st = _trips[uid]; delete _trips[uid];
+  const t = st && st.t;
+  const crews = Object.keys((t && t.crews) || {});
+  for (const c of crews) { try { await adminDb.ref('gl/' + c + '/users/' + uid + '/dest').remove(); } catch (e) {} }
+  try { await adminDb.ref('gl/_trips/' + uid).remove(); } catch (e) {}
+  if (arrived && t) {
+    const body = (t.name || 'Someone') + ' arrived at ' + (t.place || 'their destination');
+    for (const c of crews) {
+      try {
+        await _pushHandler({ _trusted: true, body: { group: c, senderId: uid, type: 'place_arrive', title: t.place || 'Arrived', body: body, toFavs: true } },
+                           { json: function () { return this; }, status: function () { return this; } });
+      } catch (e) {}
+      try { await adminDb.ref('gl/' + c + '/placeEvents').push({ uid: uid, name: t.name || 'Someone', placeName: t.place || '', kind: 'arrive', trip: true, ts: Date.now() }); } catch (e) {}
+    }
+  }
+  console.log('trip end ' + uid.slice(0, 8) + ' (' + why + ')');
+}
+let _tripBusy = false;
+async function _tripTick() {
+  if (!adminDb || _tripBusy) return;
+  _tripBusy = true;
+  try {
+    for (const uid of Object.keys(_trips)) {
+      const st = _trips[uid], t = st.t;
+      if (!t || !isFinite(+t.lat) || !isFinite(+t.lng)) { await _tripEnd(uid, 'bad'); continue; }
+      if (Date.now() - (+t.set || 0) > TRIP_MAX_MS) { await _tripEnd(uid, 'expired'); continue; }
+      const crews = Object.keys(t.crews || {});
+      if (!crews.length) { await _tripEnd(uid, 'no crews'); continue; }
+      // The freshest copy of this device's position across its crews.
+      let pos = null;
+      for (const c of crews) {
+        try {
+          const v = (await adminDb.ref('gl/' + c + '/users/' + uid).once('value')).val();
+          if (!v || !isFinite(+v.lat) || !isFinite(+v.lng) || (!+v.lat && !+v.lng)) continue;
+          const ts = +v.fixTs || +v.ts || 0;
+          if (!pos || ts > pos.ts) pos = { lat: +v.lat, lng: +v.lng, ts: ts };
+        } catch (e) {}
+      }
+      if (!pos) continue;
+      const left = _tripDist(pos.lat, pos.lng, +t.lat, +t.lng);
+      if (left > TRIP_AWAY_M) st.away = true;
+      if (left <= TRIP_ARRIVE_M && st.away && Date.now() - pos.ts < 10 * 60000) { await _tripEnd(uid, 'arrived', true); continue; }
+      const moved = st.last ? _tripDist(st.last.lat, st.last.lng, pos.lat, pos.lng) : Infinity;
+      const age = st.route ? Date.now() - st.route.at : Infinity;
+      if (!st.route || age > 5 * 60000 || (moved > 150 && age > 60000)) {
+        const r = await _tripRoute(pos.lat, pos.lng, +t.lat, +t.lng);
+        if (r) {
+          st.route = { at: Date.now(), m: r.m, s: r.s, line: r.line, fromTs: pos.ts };
+          if (!st.tot || r.m > st.tot) st.tot = r.m;
+        }
+        st.last = { lat: pos.lat, lng: pos.lng };
+      }
+      // Between route lookups, shrink the time left by the time that has passed since it was
+      // asked, but never below the straight-line distance at a highway pace.
+      let mLeft = left, sLeft = left / 26;                    // fallback: ~58 mph straight line
+      if (st.route) {
+        const since = (Date.now() - st.route.at) / 1000;
+        sLeft = Math.max(st.route.s - since, left / 31);
+        mLeft = Math.max(st.route.m * (left / Math.max(1, _tripDist(st.last.lat, st.last.lng, +t.lat, +t.lng))), left);
+      }
+      const dest = {
+        place: t.place || '', lat: +t.lat, lng: +t.lng, set: +t.set || 0,
+        mi: Math.round(mLeft / 1609.344 * 10) / 10, min: Math.max(1, Math.round(sLeft / 60)),
+        eta: Date.now() + Math.round(sLeft * 1000), tot: Math.round((st.tot || mLeft) / 1609.344 * 10) / 10,
+        line: (st.route && st.route.line) || null, at: Date.now()
+      };
+      for (const c of crews) {
+        try {
+          const ex = (await adminDb.ref('gl/' + c + '/users/' + uid + '/name').once('value')).val();
+          if (ex != null) await adminDb.ref('gl/' + c + '/users/' + uid + '/dest').set(dest);
+        } catch (e) {}
+      }
+    }
+  } catch (e) { console.error('trips:', e.message); }
+  finally { _tripBusy = false; }
+}
+if (adminDb) {
+  const _tref = adminDb.ref('gl/_trips');
+  _tref.on('child_added', function (s) { _trips[s.key] = { t: s.val() }; setTimeout(_tripTick, 500); });
+  _tref.on('child_changed', function (s) { _trips[s.key] = { t: s.val() }; setTimeout(_tripTick, 500); });
+  _tref.on('child_removed', function (s) {
+    const v = s.val() || {};
+    const had = _trips[s.key]; delete _trips[s.key];
+    if (had) Object.keys(v.crews || {}).forEach(function (c) { adminDb.ref('gl/' + c + '/users/' + s.key + '/dest').remove().catch(function () {}); });
+  });
+  setInterval(function () { _tripTick(); }, 20000).unref();
+}
+
 app.get('*', function(req, res) {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
