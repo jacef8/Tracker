@@ -2101,6 +2101,17 @@ window._timedOnValue = function (orig) {
   #gf-pick .gfp-no { background: #21262d; color: #f0f6fc; }
   #gf-pick .gfp-go { background: #f0a500; color: #1a1206; }
   #gf-pick .gfp-go:disabled { opacity: .5; }
+  #gf-far { position: fixed; left: 50%; top: 80px; transform: translate(-50%, -8px); z-index: 9000; width: min(92vw, 420px);
+    background: #161b22; color: #f0f6fc; border: 1px solid #f0a500; border-radius: 14px; padding: 12px 14px;
+    box-shadow: 0 6px 14px rgba(0,0,0,.5); opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; }
+  #gf-far.show { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+  #gf-far .gff-t { font-size: 16px; font-weight: 700; line-height: 1.35; }
+  #gf-far .gff-b { display: flex; gap: 8px; margin-top: 10px; }
+  #gf-far button { min-height: 48px; border: 0; border-radius: 11px; font-size: 16px; font-weight: 800; cursor: pointer; }
+  #gf-far .gff-go { flex: 1; background: #f0a500; color: #1a1206; }
+  #gf-far .gff-x { flex: 0 0 76px; background: #21262d; color: #f0f6fc; }
+  #map-controls #locate-menu .locate-opt.on { border-color: #f0a500; color: #f0a500; }
+  #map-controls #locate-menu .locate-opt.stop { color: #ff7b72; }
   #locate-menu { position: absolute; bottom: calc(100% + 12px); left: 50%; transform: translateX(-50%); flex-direction: column; gap: 8px; align-items: stretch; }
   #map-controls #locate-menu .locate-opt {
     width: auto; height: auto; white-space: nowrap;
@@ -3922,6 +3933,7 @@ window._timedOnValue = function (orig) {
       <button class="locate-opt" type="button" onclick="window._chooseFollowMe(event)"><svg class="licon licon-sm"><use href="#ic-target"/></svg>Follow Me</button>
       <button class="locate-opt" type="button" onclick="window._chooseShowGroup(event)"><svg class="licon licon-sm"><use href="#ic-users"/></svg>Follow Group</button>
       <button class="locate-opt" type="button" onclick="window._chooseFollowPicks(event)"><svg class="licon licon-sm"><use href="#ic-users"/></svg>Follow My Picks</button>
+      <button class="locate-opt stop" id="locate-stop" type="button" style="display:none" onclick="window._chooseStopFollow(event)"><svg class="licon licon-sm"><use href="#ic-x"/></svg>Stop Following</button>
     </div>
     <button id="locate-me" title="Locate / Follow" type="button" onclick="window._locateBtnTapped()"><svg class="licon licon-lg"><use href="#ic-target"/></svg></button>
   </div>
@@ -5811,7 +5823,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1108;
+var APP_BUILD = 1109;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -35311,18 +35323,29 @@ function _toggleLocateMenu(force) {
 }
 // Main locate button: if a mode (follow or group) is active, tapping stops it; otherwise
 // it reveals the Follow Me / Show Group chooser.
+// 1109: the button always opens the chooser. It used to stop following when tapped mid-follow,
+// which hid Follow My Picks ("I don't see how to pick crew members"). Stop is now a menu line,
+// and the mode that is on is marked.
 window._locateBtnTapped = function() {
   var following = (typeof followUid !== 'undefined') && followUid;
   var grouping = !!fitAllInterval;
-  if (following || grouping) {
-    if (following && typeof stopFollowing === 'function') stopFollowing();
-    if (grouping) _stopFitAll();
-    _toggleLocateMenu(false);
-    toast('Stopped', 1200);
-    return;
-  }
+  var picks = grouping && !!window._gfPicksActive();
+  try {
+    var opts = document.querySelectorAll('#locate-menu .locate-opt');
+    if (opts[0]) opts[0].classList.toggle('on', !!(following && following === userId));
+    if (opts[1]) opts[1].classList.toggle('on', grouping && !picks);
+    if (opts[2]) opts[2].classList.toggle('on', picks);
+    var st = document.getElementById('locate-stop'); if (st) st.style.display = (following || grouping) ? '' : 'none';
+  } catch (e) {}
   if (typeof _toggleNorthMenu === 'function') _toggleNorthMenu(false);
   _toggleLocateMenu();
+};
+window._chooseStopFollow = function(e) {
+  if (e) e.stopPropagation(); _toggleLocateMenu(false);
+  if (typeof followUid !== 'undefined' && followUid && typeof stopFollowing === 'function') stopFollowing();
+  if (fitAllInterval) _stopFitAll();
+  try { window._gfFarHide(); } catch (e2) {}
+  toast('Stopped following', 1200);
 };
 window._chooseFollowMe = function(e) { if (e) e.stopPropagation(); _toggleLocateMenu(false); window._locateMeTapped(); };
 window._chooseShowGroup = function(e) { if (e) e.stopPropagation(); _toggleLocateMenu(false); var on = !!fitAllInterval; window._gfSetMode('all'); window._gfStartGroup(); if (on) toast('Following everyone', 1600); };
@@ -36110,6 +36133,48 @@ function _zoomForBounds(b, pad, cw, ch) {
     return isFinite(z) ? z : null;
   } catch (e) { return null; }
 }
+// 1109: "Why isn't Laura being shown when I pick follow group?" (Jace, 2026-12-18). Follow
+// everyone leaves out anyone 100+ miles away (1082) and never said so. Now a note names who was
+// left out, with a button to keep them in view anyway. "Show them too" is remembered per crew on
+// this device (gl_gf_far_ok_<crew>).
+window._gfFarOk = function () {
+  try { var o = JSON.parse(localStorage.getItem('gl_gf_far_ok_' + groupName) || '{}'); return (o && typeof o === 'object') ? o : {}; } catch (e) { return {}; }
+};
+window._gfFarNote = function (far, force) {
+  if (!far || !far.length) return;
+  var sig = far.map(function (f) { return f.uid; }).sort().join(',');
+  if (!force && sig === window._gfFarSig) return;     // only when who is left out changes, or on an explicit tap
+  window._gfFarSig = sig;
+  var nm = function (u) {
+    var mk = userMarkers[u], n = (mk && mk._name) || 'Someone';
+    try { if (window._nickOf) n = window._nickOf(u, n) || n; } catch (e) {}
+    return String(n).split(' ')[0];
+  };
+  var txt;
+  if (far.length === 1) txt = nm(far[0].uid) + ' is ' + far[0].mi + ' mi away and off the edge of the map.';
+  else if (far.length === 2) txt = nm(far[0].uid) + ' and ' + nm(far[1].uid) + ' are 100+ mi away and off the edge of the map.';
+  else txt = far.length + ' people are 100+ mi away and off the edge of the map.';
+  window._gfFarList = far.map(function (f) { return f.uid; });
+  var el = document.getElementById('gf-far');
+  if (!el) {
+    el = document.createElement('div'); el.id = 'gf-far';
+    el.innerHTML = '<div class="gff-t"></div><div class="gff-b"><button type="button" class="gff-go" onclick="window._gfFarInclude()"></button>' +
+                   '<button type="button" class="gff-x" onclick="window._gfFarHide()" aria-label="Close">OK</button></div>';
+    document.body.appendChild(el);
+  }
+  el.querySelector('.gff-t').textContent = txt;
+  el.querySelector('.gff-go').textContent = far.length === 1 ? 'Show ' + nm(far[0].uid) + ' too' : 'Show them too';
+  try { var _mt = document.getElementById('map').getBoundingClientRect().top; el.style.top = Math.round(Math.max(_mt, 0) + 12) + 'px'; } catch (e) {}
+  el.classList.add('show');
+  clearTimeout(window._gfFarT); window._gfFarT = setTimeout(window._gfFarHide, 12000);
+};
+window._gfFarHide = function () { var el = document.getElementById('gf-far'); if (el) el.classList.remove('show'); };
+window._gfFarInclude = function () {
+  var o = window._gfFarOk(); (window._gfFarList || []).forEach(function (u) { o[u] = 1; });
+  try { localStorage.setItem('gl_gf_far_ok_' + groupName, JSON.stringify(o)); } catch (e) {}
+  window._gfFarHide(); window._gfFarSig = '';
+  try { window._followPausedUntil = 0; window._groupFollowUserZoomed = false; _groupFollowTick(true); } catch (e) {}
+};
 function _groupFollowTick(force) {
   if (!force && Date.now() < (window._followPausedUntil || 0)) return true; // user is interacting — don't stomp
   // ACTIVE members drive the fit; stale ones are collected separately as a fallback only.
@@ -36122,7 +36187,7 @@ function _groupFollowTick(force) {
   // map shows ("even if a device is resting, it should still show in follow group"). 6h matches
   // the app's own "present today" semantics; the 14-hours-ago member stays excluded.
   var GROUP_FIT_REST_MS = 6 * 60 * 60 * 1000;
-  var pts = [], ptsStale = [], ptsUids = [];
+  var pts = [], ptsStale = [], ptsUids = [], ptsAllU = [], ptsStaleU = [];
   var _seen = {};
   var _add = function (uid, lng, lat, active) {
     if (uid && _seen[uid]) return;                       // no duplicates — see below
@@ -36133,6 +36198,7 @@ function _groupFollowTick(force) {
     // cannot work: these come from the room data, while a marker sits wherever its glide has
     // reached. That mismatch is why the single-member camera lock never engaged.
     (active === false ? ptsStale : pts).push([lng, lat]);
+    (active === false ? ptsStaleU : ptsAllU).push(uid || null);   // 1109: who each point is, for the left-out note
     if (active !== false) ptsUids.push(uid || null);
   };
   // Build from the ROOM DATA, not from whichever markers happen to exist yet.
@@ -36231,7 +36297,8 @@ function _groupFollowTick(force) {
   // Outliers are handled deliberately, per member, via Exclude from follow group.
   if (ptsStale.length) {
     ptsStale.forEach(function (q) { pts.push(q); });
-    ptsStale.length = 0;
+    ptsStaleU.forEach(function (u) { ptsAllU.push(u); });
+    ptsStale.length = 0; ptsStaleU.length = 0;
   }
   // 1082: "Follow everyone" leaves out anyone more than 100 miles from the group, so one person
   // across the country can't zoom the map out until the people near you are specks. The anchor
@@ -36246,9 +36313,16 @@ function _groupFollowTick(force) {
         var _ys = pts.map(function (p) { return p[1]; }).sort(function (a, b) { return a - b; });
         _anc = [_xs[_xs.length >> 1], _ys[_ys.length >> 1]];
       }
-      var _near = pts.filter(function (p) { return metersApart(_anc[1], _anc[0], p[1], p[0]) <= 160934; });
+      var _farOk = window._gfFarOk(), _far = [], _nearU = [];
+      var _near = pts.filter(function (p, i) {
+        var u = ptsAllU[i], d = metersApart(_anc[1], _anc[0], p[1], p[0]);
+        if (d <= 160934 || (u && _farOk[u])) { _nearU.push(u); return true; }
+        if (u) _far.push({ uid: u, mi: Math.round(d / 1609.34) });
+        return false;
+      });
       if (_near.length && _near.length < pts.length) {
         window._gfFarDropped = pts.length - _near.length;
+        try { window._gfFarNote(_far, force); } catch (e) {}
         if (_near.length !== ptsUids.length) ptsUids = [];   // the solo lock reads uids; don't mispair them
         pts = _near;
       } else window._gfFarDropped = 0;
