@@ -5823,7 +5823,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1110;
+var APP_BUILD = 1111;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -15222,7 +15222,7 @@ window._renderHomeAnchor = function () {
     if (lab) {
       lab.textContent =
         !nCrews ? 'no crews yet'
-        : (answered < nCrews && window._signinExpired) ? 'sign-in expired · tap Settings'
+        : (answered < nCrews && window._signinExpired) ? 'sign-in expired · see My Crews'
         : answered < nCrews ? (window._anchorGaveUp
             ? (nCrews + (nCrews === 1 ? ' crew · tap to open' : ' crews · tap to open'))
             : (nCrews + (nCrews === 1 ? ' crew · checking…' : ' crews · checking…')))
@@ -15538,10 +15538,10 @@ window._renderCrewsSection = function () {
   var detail = window._talkDetail || {};
   try { var _cuX = window._fb && window._fb.auth && window._fb.auth.currentUser; if (window._signinExpired && _cuX && !_cuX.isAnonymous) window._signinExpired = false; } catch (e) {}
   var _exp = !!window._signinExpired;
-  list.innerHTML = (_exp ? '<div class="gl-signin-exp" onclick="openSettings()" role="button" style="background:#3a1d00;border:2px solid #ff9800;border-radius:12px;padding:12px 14px;margin-bottom:10px;cursor:pointer">' +
+  list.innerHTML = (_exp ? '<div class="gl-signin-exp" style="background:#3a1d00;border:2px solid #ff9800;border-radius:12px;padding:12px 14px;margin-bottom:10px;cursor:pointer">' +
       '<div style="font-size:16px;font-weight:800;color:#fff">Your sign-in expired</div>' +
       '<div style="font-size:14px;color:#ffd8a8;margin-top:4px;line-height:1.45">Your crews can&rsquo;t open until you sign in again. Nothing is lost.</div>' +
-      '<button type="button" style="width:100%;margin-top:10px;min-height:48px;background:#ff9800;border:none;border-radius:10px;color:#1a1200;font-size:16px;font-weight:800;cursor:pointer">Sign in again</button></div>' : '') +
+      '<button type="button" onclick="window._signInAgain(\'google\')" style="width:100%;margin-top:10px;min-height:48px;background:#ff9800;border:none;border-radius:10px;color:#1a1200;font-size:16px;font-weight:800;cursor:pointer">Sign in again with Google</button>' + ((window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === 'ios') ? '<button type="button" onclick="window._signInAgain(\'apple\')" style="width:100%;margin-top:8px;min-height:48px;background:#000;border:1px solid #fff;border-radius:10px;color:#fff;font-size:16px;font-weight:800;cursor:pointer">Sign in again with Apple</button>' : '') + '</div>' : '') +
     keys.map(function (k) {
     var label = _cleanName(circles[k]) || (typeof _prettyGroup === 'function' ? _prettyGroup(k) : k);
     var d = detail[k] || {};
@@ -37486,6 +37486,15 @@ try {
         try { _syncNote('sign-in expired (' + why + ')'); } catch (e) {}
         try { window._renderCrewsSection && window._renderCrewsSection(); } catch (e) {}
       }
+    } catch (e) {}
+  };
+  // 1111: Settings still said "signed in" (it reads what the phone remembers, not whether the
+  // sign-in still works), so the card's button now starts the sign-in itself. signInGoogle signs
+  // the native SDK out first and shows the account chooser, which is what an expired one needs.
+  window._signInAgain = function () {
+    try {
+      if (!window.GLAuth) { if (typeof toast === 'function') toast('Still loading — try again in a second', 2400); return; }
+      if (arguments[0] === 'apple' && GLAuth.signInApple) GLAuth.signInApple(); else GLAuth.signInGoogle();
     } catch (e) {}
   };
   window._bridgeNativeAuth = function (cb) {
