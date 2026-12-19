@@ -5823,7 +5823,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1112;
+var APP_BUILD = 1113;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -19850,8 +19850,8 @@ function initMap() {
       map.addSource('pins', {
         type: 'geojson', data: { type: 'FeatureCollection', features: [] },
         cluster: true,
-        clusterMaxZoom: 14,     // past this everything stands alone
-        clusterRadius: 55       // screen pixels, so it adapts as you zoom
+        clusterMaxZoom: 11,     // 1113: zoom 12+ (about a county or closer) every pin stands alone
+        clusterRadius: 36       // screen pixels; was 55, which lumped pins a few hundred ft apart
       });
       try { _ensureClusterImg(map); } catch (e) {}
       map.addLayer({
@@ -20588,7 +20588,7 @@ function _ensurePinLayers() {
   } catch (e) {}
   try {
     if (!map.getSource('pins')) {
-      map.addSource('pins', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, cluster: true, clusterMaxZoom: 14, clusterRadius: 55 });
+      map.addSource('pins', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, cluster: true, clusterMaxZoom: 11, clusterRadius: 36 });
       fixed.push('src');
     }
   } catch (e) {}
@@ -21790,6 +21790,45 @@ window._maybeShowBgSetup = function() {
   window._openBgSetup();
 };
 
+// 1113: your own dot, built from your phone's GPS. Solo mode always used this. In a crew the
+// room listener normally builds it from your row, but with no signal that row never comes back,
+// so the crew path now builds it here too (the room loop restyles it when your row arrives).
+window._makeSelfMarker = window._makeSelfMarker || function (lng, lat) {
+        var _meEl = document.createElement('div');
+        Object.assign(_meEl.style, {
+          width: '44px', height: '44px', borderRadius: '50%', background: '#f0a500',
+          border: '4px solid #f0a500', display: 'flex', alignItems: 'center', justifyContent: 'center',
+          fontSize: '14px', fontWeight: '800', color: '#000', fontFamily: 'system-ui, sans-serif',
+          boxShadow: '0 2px 14px rgba(0,0,0,.7), 0 0 0 2px rgba(0,0,0,.4)', userSelect: 'none'
+        });
+        // Initials in their own child, exactly as the member loop does — the merge and
+        // solo layout code both address .mk-initials and silently no-op without it.
+        var _meIni = document.createElement('div');
+        _meIni.className = 'mk-initials';
+        _meIni.style.cssText = 'width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:inherit';
+        _meIni.textContent = initials(userName);
+        _meEl.appendChild(_meIni);
+        _meEl.style.position = 'absolute';   // see the marker-stacking note in the member loop
+        var _meTail = document.createElement('div');
+        _meTail.className = 'mk-tail';
+        _meTail.style.cssText = 'position:absolute;top:100%;left:50%;transform:translateX(-50%);width:0;height:0;' +
+          'border-left:6px solid transparent;border-right:6px solid transparent;border-top:' + MK_TAIL + 'px solid #f0a500;' +
+          'filter:drop-shadow(0 1px 1px rgba(0,0,0,.55));pointer-events:none;display:none';
+        _meEl.appendChild(_meTail);
+        userMarkers[userId] = new mapboxgl.Marker({ element: _meEl, anchor: 'center' }).setLngLat([lng, lat]).addTo(map);
+        userMarkers[userId]._el = _meEl;
+        userMarkers[userId]._uid = userId;   // your own marker is built here, not in the member loop — without this its gold trail still runs ahead of the pin
+        // The fields the shared layout code restores from. Without _fillColor in particular,
+        // _applyMarkerSolo blanks the background and leaves a see-through dot.
+        userMarkers[userId]._fillColor = '#f0a500';
+        userMarkers[userId]._borderShorthand = '4px solid #f0a500';
+        userMarkers[userId]._initials = initials(userName);
+        userMarkers[userId]._name = userName || '';
+        userMarkers[userId]._isLive = true;
+        userMarkers[userId]._soloOpacity = '1';
+        try { setTimeout(function () { window._applyMarkerAvatar(userId); }, 0); } catch (e) {}
+};
+
 function startLocationSharing() {
   if (!navigator.geolocation) { toast('Geolocation not supported'); return; }
 
@@ -21968,7 +22007,11 @@ function startLocationSharing() {
       if (typeof map === 'undefined' || !map) { window._meAnimWhy = 'no map'; }
       else if (window._soloMode) { window._meAnimWhy = 'solo'; }
       else if (!groupName) { window._meAnimWhy = 'no room'; }
-      else if (!userMarkers[userId]) { window._meAnimWhy = 'no marker'; }
+      else if (!userMarkers[userId] && !locationHidden) {
+        // 1113: no signal = your row never came back from the server, so there was no dot at all.
+        window._makeSelfMarker(lng, lat);
+        window._meAnimWhy = userMarkers[userId] ? 'built from GPS' : 'no marker';
+      }
       else {
         _animateMarker(userMarkers[userId], lng, lat);
         window._meAnim = (window._meAnim || 0) + 1;
@@ -22023,39 +22066,7 @@ function startLocationSharing() {
       try {
         if (typeof map !== 'undefined' && map) {
           if (!userMarkers[userId]) {
-            var _meEl = document.createElement('div');
-            Object.assign(_meEl.style, {
-              width: '44px', height: '44px', borderRadius: '50%', background: '#f0a500',
-              border: '4px solid #f0a500', display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: '14px', fontWeight: '800', color: '#000', fontFamily: 'system-ui, sans-serif',
-              boxShadow: '0 2px 14px rgba(0,0,0,.7), 0 0 0 2px rgba(0,0,0,.4)', userSelect: 'none'
-            });
-            // Initials in their own child, exactly as the member loop does — the merge and
-            // solo layout code both address .mk-initials and silently no-op without it.
-            var _meIni = document.createElement('div');
-            _meIni.className = 'mk-initials';
-            _meIni.style.cssText = 'width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:inherit';
-            _meIni.textContent = initials(userName);
-            _meEl.appendChild(_meIni);
-            _meEl.style.position = 'absolute';   // see the marker-stacking note in the member loop
-            var _meTail = document.createElement('div');
-            _meTail.className = 'mk-tail';
-            _meTail.style.cssText = 'position:absolute;top:100%;left:50%;transform:translateX(-50%);width:0;height:0;' +
-              'border-left:6px solid transparent;border-right:6px solid transparent;border-top:' + MK_TAIL + 'px solid #f0a500;' +
-              'filter:drop-shadow(0 1px 1px rgba(0,0,0,.55));pointer-events:none;display:none';
-            _meEl.appendChild(_meTail);
-            userMarkers[userId] = new mapboxgl.Marker({ element: _meEl, anchor: 'center' }).setLngLat([lng, lat]).addTo(map);
-            userMarkers[userId]._el = _meEl;
-            userMarkers[userId]._uid = userId;   // your own marker is built here, not in the member loop — without this its gold trail still runs ahead of the pin
-            // The fields the shared layout code restores from. Without _fillColor in particular,
-            // _applyMarkerSolo blanks the background and leaves a see-through dot.
-            userMarkers[userId]._fillColor = '#f0a500';
-            userMarkers[userId]._borderShorthand = '4px solid #f0a500';
-            userMarkers[userId]._initials = initials(userName);
-            userMarkers[userId]._name = userName || '';
-            userMarkers[userId]._isLive = true;
-            userMarkers[userId]._soloOpacity = '1';
-            try { setTimeout(function () { window._applyMarkerAvatar(userId); }, 0); } catch (e) {}
+            window._makeSelfMarker(lng, lat);
           } else {
             _animateMarker(userMarkers[userId], lng, lat);
           }
@@ -29904,8 +29915,8 @@ function setBaseLayer(btn) {
       map.addSource('pins', {
         type: 'geojson', data: { type: 'FeatureCollection', features: [] },
         cluster: true,
-        clusterMaxZoom: 14,     // past this everything stands alone
-        clusterRadius: 55       // screen pixels, so it adapts as you zoom
+        clusterMaxZoom: 11,     // 1113: zoom 12+ (about a county or closer) every pin stands alone
+        clusterRadius: 36       // screen pixels; was 55, which lumped pins a few hundred ft apart
       });
       try { _ensureClusterImg(map); } catch (e) {}
       map.addLayer({
