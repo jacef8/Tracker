@@ -4883,6 +4883,14 @@ window._timedOnValue = function (orig) {
       </div>
       <div class="section-title">Overlays</div>
       <div style="display:flex;flex-direction:column;gap:8px;padding-bottom:8px">
+        <!-- 1114: hospitals, schools, gas, food and stores by name, on every base map but Topo. -->
+        <div onclick="window._poiToggle()" style="display:flex;align-items:center;justify-content:space-between;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px 14px;cursor:pointer;-webkit-tap-highlight-color:transparent">
+          <div style="flex:1">
+            <div style="display:flex;align-items:center;gap:7px;font-size:14px;font-weight:700"><svg class="licon licon-sm" style="color:var(--accent)"><use href="#ic-tag"/></svg>Place names</div>
+            <div style="font-size:13px;color:var(--muted)">Hospitals, schools, gas, food and stores</div>
+          </div>
+          <span id="places-pill" style="font-size:11px;font-weight:800;padding:4px 10px;border-radius:20px;background:var(--border);color:var(--muted)">ON</span>
+        </div>
         <!-- Shaded relief and contour lines, drawn OVER whatever base map is chosen. This is
              the pairing the fixed base maps could never give: satellite (where the trees are)
              with the shape of the ground on top of it. Both read the same elevation data the
@@ -5823,7 +5831,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1113;
+var APP_BUILD = 1114;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -12057,7 +12065,7 @@ window._applyTerrainOverlays = function () {
 window._renderOverlayPills = function () {
   // _setPill is the file's single pill renderer (~35 call sites). Hand-rolling these two made
   // them the only ON pills in the app in a different colour.
-  try { _setPill('hillshade-pill', window._hsOn()); _setPill('contours-pill', window._ctOn()); } catch (e) {}
+  try { _setPill('hillshade-pill', window._hsOn()); _setPill('contours-pill', window._ctOn()); _setPill('places-pill', window._poiOn()); } catch (e) {}
 };
 window._toggleHillshade = function () {
   try { localStorage.setItem('gl_hillshade', window._hsOn() ? '0' : '1'); } catch (e) {}
@@ -17284,6 +17292,8 @@ window._applyUpdate = function () {
 // Keep this list honest: user-visible changes only. Bug fixes belong here when someone noticed
 // the bug; internals never do. Newest first, and prune entries older than a few weeks.
 var CHANGELOG = [
+  { b: 1114, t: 'Place names on the map',
+    d: 'Hospitals, schools, gas stations, food and stores now show by name, on both satellite maps too. Tap one to save it as a pin. Turn them on or off from the layers button.' },
   { b: 722, t: 'Add people from the People list',
     d: 'The People sheet has an Add button now. Search anyone by name \u2014 including people from your other crews \u2014 and invite them straight in.' },
   { b: 721, t: 'Meet-here pins vs saved places',
@@ -19677,7 +19687,7 @@ function initMap() {
   map.on('style.load', function () { setTimeout(window._glrEnsure, 0); setTimeout(window._savedUnderEnsure, 0); });
   map.on('load', function () { window._savedUnderEnsure(); });
   map.on('load', function () { window._glrEnsure(); });
-  map.on('moveend', function () { window._glrUpdate(); });
+  map.on('moveend', function () { window._glrUpdate(); window._poiUpdate(); });
   map.on('idle', function () { try { _glrPaint(); } catch (e) {} });   // 1063: base-map road names are in now
   // 1051: with no signal, or a signal too weak to bring the map style in 8 s, fall back to the
   // aerial photos kept on the phone rather than leaving a black screen.
@@ -20315,7 +20325,7 @@ function initMap() {
     // after pins, clusters, parcels and government land, so it can never steal a tap from
     // anything the app itself drew.
     try {
-      var _poiLayers = ['poi-label', 'airport-label', 'natural-point-label', 'water-point-label']
+      var _poiLayers = ['gl-poi-key', 'gl-poi-more', 'poi-label', 'airport-label', 'natural-point-label', 'water-point-label']
         .filter(function (id) { return map.getLayer(id); });
       if (_poiLayers.length) {
         var _poi = map.queryRenderedFeatures(e.point, { layers: _poiLayers });
@@ -29340,6 +29350,7 @@ window._glrEnsure = function () {
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: { 'line-color': '#39D0FF', 'line-opacity': 0.9, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 5, 16, 10] } }, 'gl-roads-line');
     try { if (window._roadSelGeom) map.getSource('gl-road-sel').setData({ type: 'FeatureCollection', features: [{ type: 'Feature', geometry: window._roadSelGeom, properties: {} }] }); } catch (e) {}
+    window._poiEnsure(before);   // 1114: place names, before the first road paint
     _glrPaint();
     window._glrUpdate();
   } catch (e) {}
@@ -29810,6 +29821,197 @@ window._rdRowsSave = function () {
     } else if (!v && had) { _rdW('gl/' + groupName + '/roadNames/' + r.key, null); n++; }
   });
   toast(n ? 'Saved ' + n + (n === 1 ? ' change' : ' changes') + ' for the crew' : 'Nothing changed', 2000);
+};
+// 1114: PLACE NAMES, drawn by us over every base map. "Why are there no place names like
+// restaurants hospitals gas schools" (Jace, 2026-12-21, over Evansville). Three causes: Mapbox
+// thins its places hard at mid zoom (about one per screen until you are a few blocks in), our road
+// names took the spots of the ones left, and Esri Satellite has none at all. So the close-up list
+// (Mapbox Streets zoom 15/16 tiles, 3-8 small ones per screen) is read here directly and drawn as
+// one set of badges. Hospitals, schools, gas, police and fire sit ABOVE the road names, so they
+// win a tight spot; everything else gives way to roads.
+window._poiCache = {};          // 'z/x/y' -> [features], 'loading', or {fail: time}
+window._poiOn = function () { try { return localStorage.getItem('gl_places') !== '0'; } catch (e) { return true; } };
+// cat: [badge color, Lucide icon paths]
+var GLP_CATS = {
+  hospital: ['#C62828', 'M12 5v14M5 12h14'],
+  school:   ['#8A5A00', 'M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0zM22 10v6M6 12.5V16a6 3 0 0 0 12 0v-3.5'],
+  gas:      ['#0B6BCB', 'M3 22h12M4 9h10M14 22V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 2 2a2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L18 5'],
+  safety:   ['#37474F', 'M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z'],
+  health:   ['#AD3A4A', 'M12 5v14M5 12h14'],
+  food:     ['#B8480B', 'M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7'],
+  store:    ['#5B4B8A', 'M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4ZM3 6h18M16 10a4 4 0 0 1-8 0'],
+  lodging:  ['#00695C', 'M2 4v16M2 8h18a2 2 0 0 1 2 2v10M2 17h20M6 8v9'],
+  park:     ['#2E6B34', 'm17 14 3 3.3a1 1 0 0 1-.7 1.7H4.7a1 1 0 0 1-.7-1.7L7 14h-.3a1 1 0 0 1-.7-1.7L9 9h-.2A1 1 0 0 1 8 7.3L12 3l4 4.3a1 1 0 0 1-.8 1.7H15l3 3.3a1 1 0 0 1-.7 1.7H17ZM12 22v-3'],
+  church:   ['#5D5348', 'M12 2v20M6 8h12'],
+  civic:    ['#455A64', 'M3 22h18M6 18v-7M10 18v-7M14 18v-7M18 18v-7M12 2l8 5H4z'],
+  other:    ['#4A5560', 'M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0M15 10a3 3 0 1 1-6 0a3 3 0 1 1 6 0']
+};
+// Mapbox's class + maki -> [our kind, words for the tap card, order (low wins), zoom it shows from]
+function _poiKind(p) {
+  var c = p.class || '', m = p.maki || '';
+  if (m === 'hospital') return ['hospital', 'Hospital', 0, 11];
+  if (m === 'fuel') return ['gas', 'Gas station', 2, 12];
+  if (m === 'police' || m === 'fire-station') return ['safety', m === 'police' ? 'Police' : 'Fire station', 1, 12];
+  if (c === 'education') return ['school', m === 'college' ? 'College' : 'School', m === 'college' ? 1 : 2, m === 'college' ? 11 : 12];
+  if (c === 'medical') return ['health', m === 'pharmacy' ? 'Pharmacy' : 'Medical office', 6, 14];
+  if (c === 'food_and_drink_stores') return ['store', m === 'grocery' ? 'Grocery store' : 'Store', m === 'grocery' ? 3 : 5, 13];
+  if (c === 'food_and_drink') return ['food', 'Food and drink', 5, 13];
+  if (c === 'store_like') return ['store', 'Store', 6, 13];
+  if (c === 'lodging') return ['lodging', 'Place to stay', 5, 13];
+  if (c === 'park_like') return ['park', m === 'cemetery' ? 'Cemetery' : 'Park', 6, 13];
+  if (c === 'religion') return ['church', 'Church', 7, 14];
+  if (c === 'public_facilities') return ['civic', m === 'library' ? 'Library' : m === 'town-hall' ? 'Government office' : 'Public building', 4, 13];
+  if (/^(building|industrial|commercial_services|general)$/.test(c)) return ['other', 'Business', 9, 15];
+  return ['other', 'Map place', 8, 14];
+}
+// Reads just the places out of a Mapbox vector tile (protobuf): name, kind and position.
+function _poiDecode(buf, z, x, y) {
+  var u = new Uint8Array(buf), td = new TextDecoder(), out = [], N = Math.pow(2, z);
+  function num(s) { var r = 0, m = 1, b; do { if (s.p >= u.length) throw new Error('short tile'); b = u[s.p++]; r += (b & 127) * m; m *= 128; } while (b & 128); return r; }
+  function str(a, b) { return td.decode(u.subarray(a, b)); }
+  function each(a, end, f) {
+    var s = { p: a };
+    while (s.p < end) {
+      var t = num(s), w = t & 7, n = t >> 3;
+      if (w === 2) { var l = num(s), at = s.p; f(n, at, at + l); s.p = at + l; }
+      else if (w === 0) f(n, num(s));
+      else if (w === 5) { f(n, s.p); s.p += 4; }
+      else if (w === 1) { f(n, s.p); s.p += 8; }
+      else throw new Error('bad tile');
+    }
+  }
+  each(0, u.length, function (n, a, b) {
+    if (n !== 3) return;
+    var name = '', keys = [], vals = [], fs = [], ext = 4096;
+    each(a, b, function (k, c, d) {
+      if (k === 1) name = str(c, d);
+      else if (k === 2) fs.push([c, d]);
+      else if (k === 3) keys.push(str(c, d));
+      else if (k === 4) { var v = null; each(c, d, function (i, e, g) { v = i === 1 ? str(e, g) : e; }); vals.push(v); }
+      else if (k === 5) ext = c;
+    });
+    if (name !== 'poi_label') return;
+    fs.forEach(function (q) {
+      var p = {}, gx = -1, gy = -1;
+      each(q[0], q[1], function (k, c, d) {
+        var s = { p: c };
+        if (k === 2) while (s.p < d) { var kk = keys[num(s)]; p[kk] = vals[num(s)]; }
+        else if (k === 4) { num(s); var i = num(s), j = num(s); gx = (i >> 1) ^ -(i & 1); gy = (j >> 1) ^ -(j & 1); }
+      });
+      if (gx < 0 || gy < 0 || gx >= ext || gy >= ext) return;      // the next tile over has it
+      var kd = _poiKind(p), nm = p.name_en || p.name || (kd[0] === 'gas' ? 'Gas' : '');
+      if (!nm) return;
+      out.push({ type: 'Feature',
+        geometry: { type: 'Point', coordinates: [(x + gx / ext) / N * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + gy / ext) / N))) * 180 / Math.PI] },
+        properties: { name: nm, cat: kd[0], class: kd[1], ord: kd[2], mz: kd[3] } });
+    });
+  });
+  return out;
+}
+function _poiFetch(z, x, y) {
+  var k = z + '/' + x + '/' + y, c = window._poiCache, v = c[k];
+  if (v && !(v.fail && Date.now() - v.fail > 30000)) return;
+  if (navigator.onLine === false) return;
+  c[k] = 'loading';
+  fetch('https://api.mapbox.com/v4/mapbox.mapbox-streets-v8/' + k + '.vector.pbf?access_token=' + encodeURIComponent(window.MAPBOX_TOKEN))
+    .then(function (r) { if (r.status === 404) return null; if (!r.ok) throw new Error('places ' + r.status); return r.arrayBuffer(); })
+    .then(function (b) { c[k] = b ? _poiDecode(b, z, x, y) : []; })
+    .catch(function () { c[k] = { fail: Date.now() }; })
+    .then(_poiPaint);
+}
+function _poiTiles() {
+  var mz = map.getZoom(); if (mz < 11) return null;
+  var z = mz < 13.4 ? 13 : mz < 15.5 ? 15 : 16, b = map.getBounds(), max = Math.pow(2, z) - 1, out = [];
+  var x0 = _lon2tx(b.getWest(), z), x1 = _lon2tx(b.getEast(), z), y0 = Math.max(0, _lat2ty(b.getNorth(), z)), y1 = Math.min(max, _lat2ty(b.getSouth(), z));
+  if ((x1 - x0 + 1) * (y1 - y0 + 1) > 80) return null;             // a big desktop window zoomed out
+  for (var x = x0; x <= x1; x++) for (var y = y0; y <= y1; y++) out.push([z, x, y]);
+  return out;
+}
+var _poiT = null;
+function _poiPaint() {
+  if (_poiT) return;
+  _poiT = setTimeout(function () {
+    _poiT = null;
+    try {
+      var src = map && map.getSource && map.getSource('gl-poi'); if (!src) return;
+      var ts = window._poiOn() ? _poiTiles() : [], c = window._poiCache, seen = {}, out = [], used = {};
+      if (!ts) ts = [];
+      ts.forEach(function (t) {
+        // Until a closer tile arrives, keep showing the wider one that covers it: no blinking.
+        var z = t[0], x = t[1], y = t[2], k;
+        for (; z >= 13; z--, x >>= 1, y >>= 1) { k = z + '/' + x + '/' + y; if (Array.isArray(c[k])) break; }
+        if (z < 13 || used[k]) return;
+        used[k] = 1;
+        c[k].forEach(function (f) {
+          var g = f.geometry.coordinates, id = f.properties.name + '|' + g[0].toFixed(3) + '|' + g[1].toFixed(3);
+          if (seen[id]) return; seen[id] = 1; out.push(f);
+        });
+      });
+      var sig = Object.keys(used).sort().join(',');
+      if (src._glpSig === sig) return;
+      src._glpSig = sig;
+      src.setData({ type: 'FeatureCollection', features: out });
+    } catch (e) {}
+  }, 80);
+}
+window._poiUpdate = function () {
+  try {
+    if (!map || !map.getSource('gl-poi')) return;
+    var ts = window._poiOn() ? _poiTiles() : null;
+    if (ts) {
+      var ks = Object.keys(window._poiCache);
+      if (ks.length > 500) ks.slice(0, 250).forEach(function (k) { if (window._poiCache[k] !== 'loading') delete window._poiCache[k]; });
+      ts.forEach(function (t) { _poiFetch(t[0], t[1], t[2]); });
+    }
+    _poiPaint();
+  } catch (e) {}
+};
+function _poiBadge(cat) {
+  var d = GLP_CATS[cat], cv = document.createElement('canvas'); cv.width = cv.height = 66;   // 22 px at 3x
+  var g = cv.getContext('2d');
+  g.beginPath(); g.arc(33, 33, 30, 0, 7); g.fillStyle = d[0]; g.fill();
+  g.lineWidth = 4; g.strokeStyle = '#FFFFFF'; g.stroke();
+  g.translate(15, 15); g.scale(1.5, 1.5);
+  g.lineWidth = cat === 'hospital' ? 4.5 : 2.4; g.lineCap = g.lineJoin = 'round';
+  g.stroke(new Path2D(d[1]));
+  return g.getImageData(0, 0, 66, 66);
+}
+// Same moment as the road layers, so the base-map layer count they key on settles once.
+window._poiEnsure = function (before) {
+  try {
+    Object.keys(GLP_CATS).forEach(function (c) { if (!map.hasImage('glp-' + c)) map.addImage('glp-' + c, _poiBadge(c), { pixelRatio: 3 }); });
+    if (!map.getSource('gl-poi')) map.addSource('gl-poi', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    var key = ['in', ['get', 'cat'], ['literal', ['hospital', 'school', 'gas', 'safety']]];
+    var add = function (id, flt, under) {
+      if (map.getLayer(id)) return;
+      map.addLayer({ id: id, type: 'symbol', source: 'gl-poi', minzoom: 11,
+        filter: ['all', flt, ['>=', ['zoom'], ['get', 'mz']]],
+        layout: { 'icon-image': ['concat', 'glp-', ['get', 'cat']], 'symbol-sort-key': ['get', 'ord'],
+                  'text-field': ['get', 'name'], 'text-font': ['DIN Pro Bold', 'Arial Unicode MS Bold'],
+                  'text-size': ['interpolate', ['linear'], ['zoom'], 12, 13, 16, 15], 'text-max-width': 8,
+                  'text-variable-anchor': ['top', 'bottom', 'left', 'right'], 'text-radial-offset': 0.95, 'text-justify': 'auto',
+                  'text-optional': true, 'icon-padding': 2, 'text-padding': 3 },
+        paint: { 'text-color': '#FFFFFF', 'text-halo-color': '#0B0F11', 'text-halo-width': 1.6 } }, under);
+    };
+    add('gl-poi-key', key, before);
+    add('gl-poi-more', ['!', key], map.getLayer('gl-roads-label') ? 'gl-roads-label' : before);
+    // The base map's own places: ours replace them from zoom 11 in; none at all with the switch off.
+    if (map.getLayer('poi-label')) {
+      map.setLayerZoomRange('poi-label', 6, 11);
+      map.setLayoutProperty('poi-label', 'visibility', window._poiOn() ? 'visible' : 'none');
+    }
+    try { _setPill('places-pill', window._poiOn()); } catch (e) {}
+    window._poiUpdate();
+  } catch (e) {}
+};
+window._poiToggle = function () {
+  var on = !window._poiOn();
+  try { localStorage.setItem('gl_places', on ? '1' : '0'); } catch (e) {}
+  try { if (map.getLayer('poi-label')) map.setLayoutProperty('poi-label', 'visibility', on ? 'visible' : 'none'); } catch (e) {}
+  try { _setPill('places-pill', on); } catch (e) {}
+  window._poiUpdate();
+  try { toast(on ? 'Place names on' : 'Place names off', 1600); } catch (e) {}
+  return on;
 };
 window._glrToggle = function () {
   var on = !window._glrOn();
@@ -39935,7 +40137,7 @@ window._voiceMod().then(function (m) {
   ];
   window._ssMaps = function () {
     var a = document.querySelector('.layer-base-btn.active'), cur = a ? a.getAttribute('data-style') : '';
-    var rn = window._glrOn && window._glrOn();
+    var rn = window._glrOn && window._glrOn(), pn = window._poiOn && window._poiOn();
     pop('Map style', MAPS.map(function (m, i) {
       var on = m[0] === cur;
       return '<div class="ss-row' + (on ? ' cur' : '') + '" onclick="window._ssPickMap(' + i + ')"><div class="ss-av ic"><svg class="licon"><use href="#' + m[1] + '"/></svg></div>' +
@@ -39945,6 +40147,10 @@ window._voiceMod().then(function (m) {
     '<div class="ss-row" onclick="window._glrToggle(); window._ssMaps();"><div class="ss-av ic"><svg class="licon"><use href="#ic-map"/></svg></div>' +
       '<div class="ss-who"><div class="ss-name">Road names</div><div class="ss-where">Forest roads by number, back roads by name</div></div>' +
       '<span class="ss-ok" style="' + (rn ? '' : 'background:var(--ss-e2);color:var(--ss-ink2)') + '">' + (rn ? 'On' : 'Off') + '</span></div>' +
+    // 1114: place names.
+    '<div class="ss-row" onclick="window._poiToggle(); window._ssMaps();"><div class="ss-av ic"><svg class="licon"><use href="#ic-tag"/></svg></div>' +
+      '<div class="ss-who"><div class="ss-name">Place names</div><div class="ss-where">Hospitals, schools, gas, food and stores</div></div>' +
+      '<span class="ss-ok" style="' + (pn ? '' : 'background:var(--ss-e2);color:var(--ss-ink2)') + '">' + (pn ? 'On' : 'Off') + '</span></div>' +
     // 1086: crew roads.
     '<div class="ss-row" onclick="window._startDrawRoad()"><div class="ss-av ic"><svg class="licon"><use href="#ic-map"/></svg></div>' +
       '<div class="ss-who"><div class="ss-name">Draw a road</div><div class="ss-where">Tap along it, then name it. Tap any road to rename it</div></div></div>' +
