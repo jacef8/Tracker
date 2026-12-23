@@ -110,9 +110,11 @@ const idle = { _batterySaver: true, _bsIdle: true, _lastGPS: { lat: 30.44, lng: 
 // (5b) regression guard: stationary-but-tracking still bumps only /ts
 {
   const r = beat({ _batterySaver: false, _bsIdle: false, _lastGPS: { lat: 30.44, lng: -84.9 } });
-  check('stationary, saver off: only the /ts bump, as before',
-        r.sets.length === 1 && r.sets[0].path === ROW + '/ts' && r.updates.length === 0,
-        r.sets.map((s) => s.path.replace(ROW, '')).join(' '));
+  check('stationary, saver off: heartbeat merge clears leftover speed and does not touch position',
+        r.updates.length === 1 && r.updates[0].path === ROW && r.updates[0].val.spd === 0
+        && typeof r.updates[0].val.ts === 'number' && !('lat' in r.updates[0].val) && !('fixTs' in r.updates[0].val)
+        && r.sets.length === 0,
+        JSON.stringify(r.updates[0] && r.updates[0].val));
 }
 // (6) static guards: the old whole-row literal is gone; the deploy-check string is present
 check('source: the old full-row rest literal is gone',

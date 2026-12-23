@@ -687,6 +687,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate, CLLocationManagerDelegate
             lastAuthDowngradeAt = Date().timeIntervalSince1970
             notifyBackgroundSharingStopped()
             pushSettingsNow()
+            notifyOwnerPermissionDowngrade()
         }
         // Deliberately NOT re-requesting Always here any more. This line was the loop: every
         // drop to While Using asked again, iOS granted provisional Always, and the confirmation
@@ -794,6 +795,17 @@ class AppDelegate: UIResponder, UIApplicationDelegate, CLLocationManagerDelegate
         c.sound = .default
         let req = UNNotificationRequest(identifier: "gl-loc-downgrade-\(Int(Date().timeIntervalSince1970))",
                                         content: c, trigger: nil)
+        UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+    }
+
+    /// The phone owner needs the exact Settings path the moment Always drops to While Using.
+    /// Viewers already see CHECK PHONE from oss.authDowns on the next write.
+    private func notifyOwnerPermissionDowngrade() {
+        let c = UNMutableNotificationContent()
+        c.title = "GroundLink location is While Using"
+        c.body = "Open Settings → GroundLink → Location → Always, and turn Precise Location on. Background sharing stops on While Using."
+        c.sound = .default
+        let req = UNNotificationRequest(identifier: "gl-loc-owner-downgrade", content: c, trigger: nil)
         UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
     }
 
@@ -1027,6 +1039,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate, CLLocationManagerDelegate
                 if let spd = (saved["spd"] as? NSNumber)?.intValue { body["spd"] = spd }
                 if (saved["clearHere"] as? Bool) == true { body["hereSince"] = NSNull() }
                 body["noGps"] = NSNull()
+            } else {
+                // Parked check-in: do not leave the last driving speed sitting on a still pin.
+                body["spd"] = 0
             }
         }
         let lvl = UIDevice.current.batteryLevel
@@ -1108,7 +1123,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate, CLLocationManagerDelegate
         ]
         // This is a PATCH: an unknown speed must CLEAR the field, or the last moving speed outlives
         // the car stopping and a quiet row reads "signal lost while moving" for a parked phone.
-        if loc.speed >= 0 { body["spd"] = Int((loc.speed * 2.23694).rounded()) } else { body["spd"] = NSNull() }
+        if loc.speed >= 0 {
+            // CoreLocation often reports a small leftover speed while the phone is sitting still.
+            // Publishing that is how a frozen pin still wore an mph chip.
+            let mph = Int((loc.speed * 2.23694).rounded())
+            body["spd"] = (loc.speed < 0.8 || mph < 2) ? 0 : mph
+        } else { body["spd"] = NSNull() }
         // 1.0.23: the direction of travel, degrees clockwise from north. A claim about now, so
         // it is cleared when this fix has none (see the stale-route rule on PATCHed fields).
         if loc.course >= 0 && loc.speed > 1 { body["hdg"] = Int(loc.course.rounded()) } else { body["hdg"] = NSNull() }
@@ -1721,6 +1741,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate, CLLocationManagerDelegate
             // Opening iOS Settings needs native code. Without it the app can only print a path
             // and hope; Android has had a button for this all along.
             ucc.add(self, name: "glOpenSettings")
+            ucc.add(self, name: "glRestartLocation")
             ucc.addUserScript(WKUserScript(source: AppDelegate.glSettingsShim,
                                            injectionTime: .atDocumentStart, forMainFrameOnly: true))
             // Document-start user script so the shim is re-defined on EVERY page load — including a
@@ -1760,6 +1781,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate, CLLocationManagerDelegate
     window.GLOpenSettings = function () {
       try { window.webkit.messageHandlers.glOpenSettings.postMessage(''); return true; } catch (e) { return false; }
     };
+    window.GLRestartLocation = function () {
+      try { window.webkit.messageHandlers.glRestartLocation.postMessage(''); return true; } catch (e) { return false; }
+    };
     """
 
     func userContentController(_ userContentController: WKUserContentController,
@@ -1767,6 +1791,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate, CLLocationManagerDelegate
         if message.name == "glOpenSettings" {
             if let url = URL(string: UIApplication.openSettingsURLString) {
                 UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            }
+            return
+        }
+        if message.name == "glRestartLocation" {
+            DispatchQueue.main.async { [weak self] in
+                self?.holdBackgroundSession("watchdog")
+                self?.bgLocationManager?.startUpdatingLocation()
             }
             return
         }

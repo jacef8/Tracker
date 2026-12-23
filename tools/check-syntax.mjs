@@ -72,6 +72,7 @@ try {
 // accident. `node tools/css-dupes.mjs` lists them with line numbers.
 {
   const styles = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1]);
+  try { styles.push(readFileSync('public/css/app.css', 'utf8')); } catch (e) {}
   const decl = new Map();
   for (const css of styles) {
     const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');

@@ -1,0 +1,2898 @@
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg:      #0d1117;
+    --surface: #161b22;
+    --border:  #30363d;
+    --accent:  #f0a500;
+    --accent2: #e05a2b;
+    --text:    #e6edf3;
+    /* Secondary text was #a9b4bf — about 5.9:1 on the dark background, which passes WCAG on
+       paper but is genuinely hard to read at the 11px these sub-labels use, especially
+       outdoors. Lifted to ~8.7:1. Deliberately NOT pure white: every sub-label going full
+       bright would flatten the hierarchy and make each row compete with its own title. */
+    --muted:   #a9b4bf;
+    --danger:  #f85149;
+    --radius:  10px;
+    --chat-h:  230px;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bot: env(safe-area-inset-bottom, 0px);
+    /* A fallback only. _syncTopbarH() measures the real toolbar at runtime and overwrites this,
+       because the toolbar is two rows on most phones and taller than any fixed number. Eight
+       fixed-position bars hang off it, including the Cancel that gets you out of pin mode. */
+    --topbar-h: 116px;
+    font-family: 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+    font-size: 14px; color: var(--text);
+    /* Separation washes -- hairlines, faint fills, pressed states. Classic wrote these in
+       gold because at 3-10% over near-black nobody could tell; pointing them at the accent
+       in 920 proved it by turning the daylight UI green. Classic keeps gold (unchanged);
+       the new look overrides this to a neutral. */
+    --tint: var(--accent);
+    --live: #00e676;
+    --parked: #2ec4b6;
+    --warn: #E0A05A;
+    --stale: #a9b4bf;
+  }
+  body.simple-ui {
+    --accent: #2ec4b6;
+    --tint: #2ec4b6;
+  }
+
+
+
+
+  /* Controls carrying HARDCODED greys, which no token change can reach. #home-filter sets
+     #b6bfca directly -- that is the Public / Favorites pair reading as grey on grey. */
+  body.ui-v2 #home-filter button {
+    color: rgba(255,255,255,.88) !important;
+    border-color: rgba(255,255,255,.28) !important;
+    background: var(--v2-e2) !important;
+  }
+  body.ui-v2 #home-filter button.active {
+    background: color-mix(in srgb, var(--tint) 18%, transparent) !important; border-color: var(--accent) !important;
+    color: var(--v2-acc2) !important;
+  }
+  /* Dock and tab labels: readable, not decorative. */
+  body.ui-v2 .hub-btn { color: var(--muted) !important; }
+  body.ui-v2 #join-tabs .jtab { color: var(--muted) !important; }
+  body.ui-v2 .ha-center span { color: var(--muted) !important; }
+  /* Anything still leaning on the app's muted token inside a raised surface. */
+  body.ui-v2 .ha-row .ct { color: var(--muted) !important; }
+
+  /* An unselected control is still a control: it needs a visible edge and readable text, not a
+     faint ghost of itself. This is what made Public / Favorites read as grey on grey. */
+  body.ui-v2 .sv-filter, body.ui-v2 #saved-pins-filter button,
+  body.ui-v2 #join-tabs .jtab, body.ui-v2 .hub-btn,
+  body.ui-v2 #ptab-inroom, body.ui-v2 #ptab-friends,
+  body.ui-v2 #pintab-room, body.ui-v2 #pintab-saved,
+  body.ui-v2 #trk-tab-tracks, body.ui-v2 #trk-tab-history {
+    color: rgba(255,255,255,.82) !important;
+  }
+  /* Buttons that carry their own border in markup get a legible one. */
+  body.ui-v2 button[style*="1px solid var(--border)"] {
+    border-color: rgba(255,255,255,.28) !important;
+    color: rgba(255,255,255,.88) !important;
+  }
+
+  /* ── ui-v2 STRUCTURE ────────────────────────────────────────────────────────────────────
+     The anchor. One element carrying 3-5x the weight of anything else on the screen, because
+     the screen has one question: who is out there. */
+
+  /* The anchor rows USED to replace the My Crews list, which is what put Crews above the tab
+     bar while Rooms sat below it -- two group lists, two places, two shapes. The hub is now a
+     status gauge only (see #ha-rows/#ha-actions below) and #crews-section is left under JS
+     control, so Crews render in the same slot and the same .room-item card as Rooms. */
+
+  /* The two things you actually DO from the crew list, sitting with it rather than in the
+     section ui-v2 hides. Map first: it is the one that answers a question about right now. */
+  #ha-actions { display: flex; flex-direction: column; gap: 7px; margin-top: 9px; }
+  #ha-actions button {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    width: 100%; padding: 12px; border-radius: 12px; cursor: pointer;
+    font-size: 13.5px; font-weight: 800; letter-spacing: .01em;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #ha-allmap {
+    background: var(--v2-acc-grad); border: none; color: var(--v2-on-acc);
+    box-shadow: 0 4px 14px rgba(255,176,32,.42), inset 0 1px 0 rgba(255,255,255,.55);
+  }
+  #ha-newcrew {
+    background: color-mix(in srgb, var(--tint) 10%, transparent); border: 1px solid color-mix(in srgb, var(--tint) 45%, transparent); color: var(--accent);
+  }
+
+  body.ui-v2 #home-anchor { display: block !important; margin: 2px 0 10px; }
+  /* A small ring on a summary line, not a gauge that owns the screen. Who is live is worth a
+     glance, not a quarter of the home screen -- and it reads zero most of the time. */
+  body.ui-v2 #home-anchor-btn {
+    position: relative; display: flex; align-items: center; gap: 11px;
+    width: 100%; margin: 0 0 6px; padding: 9px 12px;
+    background: var(--v2-e2-grad);
+    border: none; border-radius: 14px; cursor: pointer; text-align: left;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 8px 18px -10px rgba(0,0,0,.9);
+    -webkit-tap-highlight-color: transparent;
+  }
+  body.ui-v2 .ha-gauge { width: 34px !important; height: 34px !important; flex: 0 0 34px; }
+  body.ui-v2 .ha-center {
+    position: static !important; flex-direction: row !important; align-items: baseline !important;
+    justify-content: flex-start !important; gap: 7px !important;
+  }
+  body.ui-v2 .ha-center b {
+    font-size: 20px !important; text-shadow: none !important; line-height: 1 !important;
+    letter-spacing: -.02em !important;
+  }
+  body.ui-v2 .ha-center span { font-size: 10px !important; }
+  body.ui-v2 .ha-gauge { width: 100%; height: 100%; display: block; }
+  body.ui-v2 .ha-center {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; pointer-events: none; gap: 2px;
+  }
+  /* Scale contrast: 14px body against a ~96px numeral. Pure white with an accent bloom reads
+     brighter than gradient-filled text, which is why it is not gradient-filled. */
+  body.ui-v2 .ha-center b {
+    font-family: var(--v2-geo); font-weight: 800;
+    font-size: clamp(56px, 22vw, 104px); line-height: .84; letter-spacing: -.05em;
+    /* Was #fff: the big crew count, invisible on stone in daylight (1.2:1, measured). */
+    font-variant-numeric: tabular-nums; color: var(--v2-ink);
+    text-shadow: 0 0 44px rgba(255,176,32,.55);
+  }
+  body.ui-v2 .ha-center span {
+    font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 10px;
+    text-transform: uppercase; letter-spacing: .19em; color: rgba(255,255,255,.62);
+  }
+  /* Supporting rows: raised widgets sitting ON the housing, one elevation step above it, each
+     with its own status light. A card containing only text is unfinished. */
+  body.ui-v2 #ha-rows { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+  body.ui-v2 .ha-row {
+    display: flex; align-items: center; gap: 11px; padding: 11px 13px; border-radius: 14px;
+    background: var(--v2-e2-grad);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.13), inset 0 -1px 0 rgba(0,0,0,.5),
+                0 10px 20px -8px rgba(0,0,0,.95);
+    border: none; width: 100%; text-align: left; cursor: pointer; color: var(--text);
+  }
+  body.ui-v2 .ha-row .dot {
+    width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0;
+    background: #00E676; box-shadow: 0 0 10px rgba(0,230,118,.85);
+  }
+  body.ui-v2 .ha-row .dot.off { background: rgba(255,255,255,.22); box-shadow: none; }
+  body.ui-v2 .ha-row .nm { flex: 1; min-width: 0; font-weight: 700; font-size: 14px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body.ui-v2 .ha-row .ct {
+    font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; font-weight: 700;
+    color: rgba(255,255,255,.62); font-variant-numeric: tabular-nums;
+  }
+  /* ── "Active now": the people behind the ring's number ─────────────────────────────────
+     Tapping the ring used to jump to a crew map; it now opens this list (owner, 2026-10-25:
+     "the natural click would be to show me those active people"). A raised housing over the
+     home screen: opaque, no blur, 56px rows, body text 16px, ink tokens rather than a grey.
+     z-index 950 is the settings sheet's level -- over the home screen (900) and under every
+     real modal (1000+). The map's own sheets sit at 300 and open UNDER the home unseen, which
+     is why this is not one of them (see the note in _homeGo). */
+  body.ui-v2 #active-sheet {
+    position: fixed; inset: 0; z-index: 950;
+    display: flex; align-items: flex-end; justify-content: center;
+  }
+  body.ui-v2 #active-sheet .as-backdrop { position: absolute; inset: 0; background: var(--v2-scrim); }
+  body.ui-v2 #active-sheet .as-panel {
+    position: relative; width: min(480px, 100%); max-height: 78vh; max-height: 78dvh;
+    display: flex; flex-direction: column;
+    background: var(--v2-e1-grad); border: 1px solid var(--v2-line2); border-bottom: none;
+    border-radius: var(--v2-r) var(--v2-r) 0 0; box-shadow: var(--v2-raise);
+    padding: 14px 14px calc(var(--safe-bot) + 16px);
+  }
+  body.ui-v2 #active-sheet .as-head {
+    display: flex; align-items: center; gap: 10px; padding-bottom: 10px;
+    border-bottom: 1px solid var(--v2-line);
+  }
+  body.ui-v2 #active-sheet .as-head b {
+    flex: 1; min-width: 0; font-family: var(--v2-geo); font-weight: 800; font-size: 19px;
+    letter-spacing: -.01em; line-height: 1.25; color: var(--v2-ink);
+  }
+  body.ui-v2 #active-sheet .as-x {
+    flex: 0 0 40px; width: 40px; height: 40px; border-radius: 50%; border: none; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--v2-e2-grad); color: var(--v2-ink); font-size: 18px; line-height: 1;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body.ui-v2 #active-sheet-list {
+    display: flex; flex-direction: column; gap: 8px; padding-top: 10px; min-height: 0;
+    overflow-y: auto; -webkit-overflow-scrolling: touch;
+  }
+  /* The rows reuse .ha-row's housing and grow into a real tap target. */
+  body.ui-v2 #active-sheet .ha-row { min-height: 56px; padding: 10px 13px; }
+  body.ui-v2 #active-sheet .ha-row .dot { width: 11px; height: 11px; }
+  body.ui-v2 #active-sheet .ha-row .who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; line-height: 1.3; }
+  body.ui-v2 #active-sheet .ha-row .nm { flex: none; font-size: 17px; color: var(--v2-ink); }
+  body.ui-v2 #active-sheet .ha-row .nm small { font-size: 16px; font-weight: 600; color: var(--v2-ink2); }
+  /* Status line and crew line wrap rather than clip. One nowrap line used to carry both, and on
+     a 375px phone the ellipsis ate the crew off every PARKED row ("Parked · last fix 17m ago ·
+     hear…") -- the one word that says which map the tap opens. The crew has its own line now. */
+  body.ui-v2 #active-sheet .ha-row .ln,
+  body.ui-v2 #active-sheet .ha-row .cr { font-size: 16px; font-weight: 600; color: var(--v2-ink2); overflow-wrap: anywhere; }
+  body.ui-v2 #active-sheet .ha-row .ct { font-size: 16px; color: var(--v2-ink2) !important; }
+  body.ui-v2 #active-sheet .as-empty {
+    text-align: center; padding: 18px 8px 8px; font-size: 16px; line-height: 1.5; color: var(--v2-ink2);
+  }
+  /* Under the rows when part of the picture is missing: which crews have not answered yet. */
+  body.ui-v2 #active-sheet .as-note { text-align: center; padding: 12px 8px 0; font-size: 16px; line-height: 1.5; color: var(--v2-ink2); }
+  /* The as-of line ("As of 12m ago · refreshing…" / "Could not refresh …") sits ABOVE the rows,
+     right under the header's "now", so it is read before the status lines it qualifies. */
+  body.ui-v2 #active-sheet .as-note.as-asof { padding: 0 8px 2px; }
+  body.ui-v2 #active-sheet .as-go {
+    display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%;
+    margin-top: 10px; padding: 14px; border-radius: 14px; border: none; cursor: pointer;
+    background: var(--v2-acc-grad); color: var(--v2-on-acc); font-size: 16px; font-weight: 800;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* The tab strip becomes a segmented control sunk INTO the card, not buttons floating on it. */
+  body.ui-v2 #join-tabs {
+    background: var(--v2-recess) !important; border: none !important; border-radius: 14px !important;
+    box-shadow: inset 0 3px 8px rgba(0,0,0,.9), inset 0 -1px 0 rgba(255,255,255,.05) !important;
+    padding: 3px !important;
+  }
+  body.ui-v2 #join-tabs .jtab { border-radius: 11px !important; }
+  /* .jtab.active -> the single "Selected, without the slab" block below. */
+  /* Recursion, applied where people actually look: list rows inside sheets become raised
+     widgets rather than text typed onto the sheet. */
+  body.ui-v2 .trk-row, body.ui-v2 #saved-pins-list > div, body.ui-v2 #crews-list > div {
+    border-radius: 14px !important;
+    background: var(--v2-e2-grad) !important;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.13), inset 0 -1px 0 rgba(0,0,0,.5),
+                0 10px 20px -8px rgba(0,0,0,.95) !important;
+    border: none !important;
+  }
+  @media (prefers-reduced-motion: reduce) { body.ui-v2 #ha-arc { transition: none !important; } }
+  body.ui-v2 #ha-arc { transition: stroke-dasharray .8s cubic-bezier(.2,.8,.2,1); }
+
+
+  /* ══ ui-v2, FULL PASS ═══════════════════════════════════════════════════════════════════
+     Home got its hierarchy in 743/744. This carries the same structure through the screens
+     people actually spend their time in: the map chrome, the sheets, and the member card. */
+
+  /* ── The map top bar: two stacked rows become one bar plus a recessed dock ──────────────
+     Seven equal icons in a band read as seven equally important things, which they are not.
+     Sinking them into a well makes the band a CONTROL SURFACE rather than more content, and
+     the map -- the actual subject -- keeps the screen. */
+  /* The #topbar rule that used to sit here was dead: an identical selector further down the
+     sheet overrode every line of it. Both are now the one block under "Top bar" below. */
+  body.ui-v2 .topbar-row2 {
+    /* Flat, not sunken. A deep inset well made the control band read as a heavy object in
+       its own right; over satellite imagery the map has to be the subject and the controls
+       have to be furniture. Solid, because the labels and badges on it have to be read. */
+    background: var(--v2-e1) !important;
+    box-shadow: none !important;
+    border-radius: 14px !important; padding: 4px !important;
+    border: 1px solid var(--v2-line) !important;
+  }
+  /* Circular controls in a dock, per the shape rule -- nothing in the timid 4-8px range. */
+  body.ui-v2 .icon-btn {
+    /* flex:0 0 auto matters as much as the width -- the base rule sets flex:1, which is how a
+       42px square became an 88px oval on a wide window. */
+    border-radius: 12px !important;
+    flex: 0 0 auto !important;
+    width: 44px !important; height: 44px !important; min-width: 44px; max-width: 44px;
+    background: var(--v2-e2-grad) !important;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 6px 14px -6px rgba(0,0,0,.9) !important;
+    border: none !important;
+  }
+  /* .icon-btn.active -> the single "Selected, without the slab" block below. */
+
+  /* ── The home hub: five equal cards become an icon dock ─────────────────────────────────
+     Under a real hierarchy these are navigation, not content, so they stop competing with the
+     anchor for weight. */
+  body.ui-v2 #home-hub {
+    display: flex !important; gap: 6px !important; padding: 4px !important;
+    background: var(--v2-recess) !important; border-radius: 16px !important;
+    box-shadow: inset 0 3px 8px rgba(0,0,0,.9), inset 0 -1px 0 rgba(255,255,255,.05) !important;
+  }
+  body.ui-v2 .hub-btn {
+    grid-column: auto !important; flex: 1 1 0 !important; min-width: 0 !important;
+    border-radius: 12px !important; padding: 9px 4px !important; gap: 3px !important;
+    background: transparent !important; border: none !important;
+    font-size: 10.5px !important; color: rgba(255,255,255,.62) !important;
+  }
+  body.ui-v2 #home-hub .hub-btn:nth-child(4), body.ui-v2 #home-hub .hub-btn:nth-child(5) { grid-column: auto !important; }
+  body.ui-v2 .hub-btn .licon { width: 19px !important; height: 19px !important; }
+  /* .hub-btn.active -> the single "Selected, without the slab" block below. */
+
+  /* ── The member card: the person is the headline ────────────────────────────────────────
+     It was a stack of equal lines -- name, status, distance, speed, coordinates -- with the
+     action buttons the loudest thing on it. The name leads now, the readouts are instrument
+     text, and the card is a raised housing rather than a translucent panel. */
+  body.ui-v2 #member-sheet {
+    background: var(--v2-e1-grad) !important;
+    border: 1px solid var(--v2-line) !important; border-radius: 20px !important;
+    backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.10), 0 18px 34px -14px rgba(0,0,0,.92) !important;
+  }
+  body.ui-v2 #member-sheet-body > div:nth-child(2) > div:first-child {
+    font-family: var(--v2-geo) !important; font-weight: 800 !important;
+    font-size: 19px !important; letter-spacing: -.01em;
+  }
+  /* Distance, speed, accuracy, coordinates: readouts, so they get the mono treatment and stop
+     reading as prose. */
+  body.ui-v2 #member-sheet-body div[style*="font-size:12px"],
+  body.ui-v2 #member-sheet-body div[style*="font-size:11px"] {
+    font-family: 'JetBrains Mono', ui-monospace, monospace !important;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── Sheets: the header is a housing lip, the tabs sink into it ─────────────────────────*/
+  body.ui-v2 #user-drawer-body > div:first-child,
+  body.ui-v2 #pins-tab-room > div:first-child {
+    /* Flat with a hairline, matching the rows below it. The sunken well was the heaviest
+       thing on a screen whose job is to show names. */
+    background: var(--v2-e2) !important; border-radius: 12px !important;
+    margin: 0 12px 8px !important; padding: 3px !important;
+    border: 1px solid var(--v2-line) !important;
+    box-shadow: none !important;
+  }
+  body.ui-v2 #ptab-inroom, body.ui-v2 #ptab-friends,
+  body.ui-v2 #pintab-room, body.ui-v2 #pintab-saved,
+  body.ui-v2 #trk-tab-tracks, body.ui-v2 #trk-tab-history {
+    border-radius: 11px !important; border-bottom: none !important;
+  }
+
+  /* Map controls at the bottom: a dock, matching the top. */
+  /* The #map-controls rule that stood here was dead -- an identical selector further down
+     overrode every line of it, the same duplicate-rule trap as the top bar. One block now,
+     under "the dock" below. */
+  body.ui-v2 #locate-me {
+    border-radius: 14px !important;
+    box-shadow: 0 6px 18px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.35) !important;
+  }
+
+  /* ══ NEW LOOK (ui-v2) — opt-in, per device ══════════════════════════════════════════════
+     A skin over the existing markup, not a second UI. Everything below is scoped to
+     body.ui-v2, so with the switch off not one rule applies and the app is byte-identical to
+     what it was. The design system is the one from the study: an elevation ladder where
+     lighter reads as closer, a single amber signal colour, status colours reserved for status,
+     and raised surfaces that catch a highlight along their top edge. */
+  body.ui-v2 {
+    /* The ORIGINAL palette, deliberately. The skin's contribution is the structure below --
+       elevation, the anchor, the docks -- not a new set of colours. Its own palette leaned
+       purple-grey (#1A1E29 against the original #161b22) and tinted the whole screen with it.
+       These are the exact values from :root, so the skin now reads as the app people know. */
+    --bg:      #0d1117;
+    --surface: #141B1E;
+    /* Pine, not blue-grey. #161b22 and #47505c both lean cold-violet, which is what read as
+       "purplish" once the rest of the ladder went pine. Borders stay lifted for the same
+       reason as before -- a control you have to see at arm's length outdoors. */
+    --border:  #2D3A3F;
+    --accent:  #A8D66A;
+    --accent2: #E0A05A;
+    --text:    #e6edf3;
+    --muted:   #a9b4bf;
+    --danger:  #f85149;
+    --radius:  16px;
+    /* Depth, expressed once and reused: a highlight along the top edge, a dark lip along the
+       bottom, and a long soft shadow beneath. This is what makes a surface read as a physical
+       thing sitting above the one behind it. */
+    --v2-raise:
+      inset 0 1px 0 rgba(255,255,255,.10),
+      inset 0 -1px 0 rgba(0,0,0,.5),
+      0 1px 2px rgba(0,0,0,.6),
+      0 18px 34px -14px rgba(0,0,0,.92);
+    --v2-well:
+      inset 0 3px 8px rgba(0,0,0,.9),
+      inset 0 -1px 0 rgba(255,255,255,.05);
+    /* The three faces, named once. Eleven rules used to hard-code 'Archivo' / 'Outfit' /
+       'Inter Tight' between them, so changing the voice of the app meant eleven edits and
+       a near-certainty of missing one. */
+    --tint: #FFFFFF;
+    --v2-geo:  'Montserrat', system-ui, sans-serif;        /* headings, tracked caps */
+    --v2-txt:  'Instrument Sans', system-ui, sans-serif;   /* everything you actually read */
+    --v2-mono: 'JetBrains Mono', ui-monospace, monospace;  /* labels, distances, speeds */
+    font-family: var(--v2-txt);
+    /* The default text colour is set on :root -- i.e. on <html> -- so the daylight class,
+       which lives on <body>, could never reach it. --text flipped correctly and every
+       element that names it was fine, but anything merely INHERITING the default stayed the
+       dark theme's #e6edf3: near-white, on stone. Re-deriving it here means body resolves
+       the token it actually has, and the whole inherited tree follows. */
+    color: var(--text);
+  }
+  /* The home background stops being a photograph behind everything and becomes a quiet ground
+     for the panels to sit on. */
+  body.ui-v2, body.ui-v2 html { background: var(--bg) !important; background-blend-mode: normal !important; }
+
+  /* Raised surfaces. Deliberately a short list: the pieces you actually touch or read from. */
+  /* The entry card is SOLID over the photograph -- see the note on the wash above. Listed
+     before the shared raised-surface rule so it wins without needing another !important
+     fight, and kept out of that rule's selector list entirely. */
+  body.ui-v2 .join-card {
+    background: var(--v2-e1) !important;
+    backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+    border: 1px solid var(--v2-line2) !important;
+    border-top: 2px solid var(--accent) !important;
+    box-shadow: 0 14px 34px -20px rgba(0,0,0,.95) !important;
+  }
+  body.ui-v2 #topbar,
+  body.ui-v2 #user-drawer, body.ui-v2 #saved-pins-drawer, body.ui-v2 #tracks-drawer,
+  body.ui-v2 #track-detail-drawer, body.ui-v2 #places-drawer,
+  body.ui-v2 #member-sheet, body.ui-v2 #settings-sheet, body.ui-v2 #pin-hub-sheet {
+    background: var(--v2-e1-grad) !important;
+    box-shadow: var(--v2-raise) !important;
+    border-color: var(--v2-line) !important;
+  }
+  /* Panel headers sit ON their panel, so they take the lighter step of the ladder. */
+  body.ui-v2 .panel-header {
+    /* One gold hairline under the title, the same mark the entry screen and the top bar
+       use. A lighter slab behind the header made it a third surface in a stack that already
+       has a panel and rows; the rule says the same thing with nothing added. */
+    background: transparent !important;
+    border-bottom: 1px solid color-mix(in srgb, var(--tint) 55%, transparent) !important;
+  }
+  body.ui-v2 .panel-title {
+    font-family: var(--v2-geo) !important;
+    font-weight: 600 !important;
+    letter-spacing: .18em !important;
+    text-transform: uppercase;
+    font-size: 13px !important;
+    color: #fff !important;
+  }
+  body.ui-v2 .panel-title { font-family: var(--v2-geo); font-weight: 800; letter-spacing: .01em; }
+
+  /* Inputs and lists are RECESSED — the opposite treatment, so a field reads as somewhere to
+     put something rather than something to press. */
+  body.ui-v2 input[type=text], body.ui-v2 input[type=search], body.ui-v2 input[type=number],
+  body.ui-v2 .pin-input, body.ui-v2 select, body.ui-v2 #inp-group, body.ui-v2 #inp-name {
+    background: var(--v2-recess) !important;
+    box-shadow: var(--v2-well) !important;
+    border: 1px solid rgba(255,255,255,.07) !important;
+  }
+
+  /* The one signal colour, used for the one primary action on a screen. */
+  body.ui-v2 .btn-primary, body.ui-v2 #btn-join, body.ui-v2 .btn-drop {
+    background: var(--v2-acc-grad) !important;
+    color: var(--v2-on-acc) !important;
+    box-shadow: 0 4px 14px rgba(255,176,32,.35), inset 0 1px 0 rgba(255,255,255,.55) !important;
+    border: none !important;
+  }
+  /* Numbers read as instrument readouts rather than prose. */
+  body.ui-v2 .trk-stat .v, body.ui-v2 #acct-stat-groups, body.ui-v2 #acct-stat-pins,
+  body.ui-v2 .mk-speed, body.ui-v2 .mk-age, body.ui-v2 .mk-dev, body.ui-v2 .mk-initials {
+    font-family: var(--v2-mono) !important;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: .02em;
+  }
+  body.ui-v2 #acct-stat-saved, body.ui-v2 .mk-speed, body.ui-v2 .mk-age {
+    font-family: 'JetBrains Mono', ui-monospace, monospace; font-weight: 700;
+  }
+  /* Status colours stay status-only: never decoration, so green always means live. */
+  body.ui-v2 .status-live { color: #00E676 !important; }
+  body.ui-v2 .status-rest { color: #2EC4B6 !important; }
+
+  /* Entry screen: a real aerial of ground he hunts, pushed dark, with a plain gradient over
+     it. A GRADIENT, not a blur -- blur behind content is what made the old wash muddy, and
+     it is ruled out for text. The photograph is set from JS so the Mapbox token stays in
+     one place; if it never loads, the gradient underneath is the whole design and the
+     screen still reads. */
+  body.ui-v2 #join-screen {
+    background-color: var(--v2-e0);
+    background-size: cover; background-position: center; background-repeat: no-repeat;
+  }
+  body.ui-v2 #join-screen::before {
+    content: ''; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+    background: var(--v2-home-grad);
+  }
+  body.ui-v2 #join-screen > * { position: relative; z-index: 1; }
+
+  /* The wordmark. Wide tracking is the whole character of this look, and it is also the
+     thing most likely to run off a narrow phone -- so it is sized off the viewport and
+     nowrap, the same arithmetic as the preview: 10 caps at roughly .70em plus .14em of
+     tracking will not fit above about 36px on a 375px screen. */
+  body.ui-v2 .join-title {
+    font-family: var(--v2-geo) !important;
+    font-weight: 600 !important;
+    font-size: min(6.2vw, 27px) !important;
+    letter-spacing: .15em !important;
+    text-transform: uppercase;
+    line-height: 1.12 !important;
+    white-space: nowrap;
+    /* Was #fff. On stone that is the wordmark painted in the background colour -- measured
+       at 1.0:1, i.e. literally invisible. --v2-ink is white in night and near-black in day. */
+    color: var(--v2-ink) !important;
+  }
+  body.ui-v2 .join-sub {
+    font-family: var(--v2-geo) !important;
+    font-size: 10.5px !important; font-weight: 500 !important;
+    letter-spacing: .26em !important; text-transform: uppercase;
+    color: var(--v2-ink3) !important;
+  }
+
+
+  /* ══════════════════════════════════════════════════════════════════════════════════════
+     ui-v2 DESIGN SYSTEM — one pass over every screen.
+     Everything here is scoped to body.ui-v2, so the classic look is untouched.
+
+     THE DIAGNOSIS, before any paint. Every screen was one narrow centre column: a header, a
+     row of equal grey boxes, then a list underneath. On a 1422px window that is a ribbon down
+     the middle with empty space either side, and the controls sit ABOVE the thing they
+     control -- so tapping "Crews" changes something you are not looking at. That is why Rooms
+     and Crews read as inconsistent (the list lives somewhere else entirely) and why the
+     buttons feel inert (they do not visibly own anything). Restyling that column would have
+     been a costume. The skeleton changes instead: controls BESIDE content at desktop width,
+     and the tab row becomes a dock of circular controls that carry their own state.
+
+     DELIBERATE DEVIATION from the standard: text-bearing panels stay OPAQUE rather than
+     frosted. This file already found that translucency + backdrop-filter forces the browser
+     to composite and drop to grayscale antialiasing, which reads as permanently fuzzy text on
+     Windows. The standard also demands text be sharp and carry no glow; where the two
+     conflict, sharp wins. Translucency is used only on surfaces that hold no body text.
+     ══════════════════════════════════════════════════════════════════════════════════════ */
+  body.ui-v2 {
+    /* Elevation ladder — lighter is closer. Never freehand a surface colour. */
+    /* Pine & Powder's ladder. Note how little the DARKNESS moves: #0C1113 against the old
+       #0A0C11. The site he pointed at is every bit as dark as this app already was, so
+       "too dark to read" was never about the background -- it was 13px of 66%-white text
+       on it. The ink below, and the sizes further down, are the actual fix. */
+    --v2-e0: #0C1113;              /* canvas */
+    --v2-e1: #141B1E;              /* panel */
+    --v2-e1h: #192225;             /* panel, top of its gradient */
+    --v2-e2: #1D262A;              /* interactive widget sitting ON a panel */
+    --v2-e2h: #263238;
+    --v2-recess: #070B0C;          /* engraved: tracks, segmented wells */
+    --v2-line: rgba(255,255,255,.10);
+    --v2-line2: rgba(255,255,255,.20);
+    --v2-ink: #FFFFFF;
+    --v2-ink2: rgba(255,255,255,.86);   /* was .82 */
+    --v2-ink3: rgba(255,255,255,.70);   /* was .66 — floor is .64, never dimmer */
+    /* Over satellite imagery nothing is translucent and nothing is blurred: a frosted panel
+       under a name is the muddy-text case the standard rules out. */
+    --v2-scrim: rgba(12,17,19,.90);
+    /* Named because the daylight theme has to be able to replace them. Every one of these
+       was a literal spelled out across the sheet until 915. */
+    --v2-chip-ok-bg: #1B3318;   --v2-chip-ok-ink: #A8D66A;
+    --v2-chip-warn-bg: #33281A; --v2-chip-warn-ink: #E0A05A;
+    --v2-on-ok: #04210F;
+    --v2-on-acc: #0C1113;                                  /* ink that sits ON the accent */
+    --v2-acc-grad: linear-gradient(150deg, #C7E79A, #A8D66A);
+    --v2-e1-grad: linear-gradient(180deg, #1D262A, #141B1E);
+    --v2-e2-grad: linear-gradient(160deg, #263238, #1D262A);
+    --v2-home-grad: linear-gradient(180deg,
+      rgba(6,8,12,.74) 0%, rgba(6,8,12,.34) 30%, rgba(6,8,12,.76) 66%, rgba(6,8,12,.96) 100%);
+    /* GroundLink's amber is the product's identity, so it stays the primary rather than being
+       rotated out. Ice-blue is the secondary, used for data and distance readouts so status
+       green/red stays unambiguous. */
+    --v2-acc: #A8D66A;
+    --v2-acc2: #C7E79A;
+    /* The ice-blue secondary was the last cold thing in here; a muted pine teal keeps
+       data readouts distinct from status without fighting the moss. */
+    --v2-cool: #7FB4C0;
+    /* Moss IS the good colour in this palette -- there is no second green in P&P, and
+       inventing one to sit beside it only muddies what 'live' means. */
+    --v2-ok: #A8D66A;
+    --v2-bad: #FF6B5E;
+    --v2-r: 20px; --v2-rs: 14px;
+    --v2-raise:
+      inset 0 1px 0 rgba(255,255,255,.10),
+      inset 0 -1px 0 rgba(0,0,0,.55),
+      0 1px 2px rgba(0,0,0,.6),
+      0 6px 14px -8px rgba(0,0,0,.9);
+    --v2-well:
+      inset 0 3px 8px rgba(0,0,0,.9),
+      inset 0 -1px 0 rgba(255,255,255,.05);
+  }
+
+  /* ── Pin library rows ─────────────────────────────────────────────────────────────────
+     These rows are assembled from inline styles rather than classes, so the Lists block has
+     nothing to hook. Addressed structurally instead: the first line of a row is its name and
+     gets the name treatment, anything after it is detail and goes to mono. Scoped to the
+     drawer so no other list is caught by a rule this positional. */
+  body.ui-v2 #saved-pins-list > div > div > div:first-child,
+  body.ui-v2 #pins-tab-room > div > div > div:first-child {
+    font-family: var(--v2-txt) !important;
+    font-size: 17px !important; font-weight: 600 !important;
+    color: var(--v2-ink) !important;
+  }
+  body.ui-v2 #saved-pins-list > div > div > div:not(:first-child),
+  body.ui-v2 #pins-tab-room > div > div > div:not(:first-child) {
+    font-family: var(--v2-mono) !important;
+    font-size: 13px !important;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── Instrument panels in daylight ───────────────────────────────────────────────────
+     .fi carries its own --fi-* family, so none of the daylight work in 915/916 reached it.
+     Same ladder, inverted: a near-white card over the map, a stone well, and shadows rebuilt
+     for light because a bevel made of black is grime on a pale surface.
+     The scope face itself stays DARK in both themes -- it is an instrument reading against a
+     sweep, the one place where a light face would lose the target. */
+  body.ui-v2.v2-day .fi {
+    --fi-e1:   rgba(255,255,255,.94);
+    --fi-e1hi: rgba(255,255,255,.98);
+    --fi-e2:   rgba(232,236,226,.96);
+    --fi-e2hi: rgba(219,225,210,.98);
+    --fi-well: #DBE1D2;
+    --fi-hair: rgba(12,17,19,.15);
+    --fi-raise: 0 1px 2px rgba(12,17,19,.10), 0 6px 16px -10px rgba(12,17,19,.28);
+    --fi-sunk:  inset 0 1px 3px rgba(12,17,19,.14);
+  }
+
+  /* ── Selected, without the slab ───────────────────────────────────────────────────────
+     A tab or a nav row that is merely CURRENT does not need to be the loudest object on the
+     screen. Filled solid with the accent they became three large dark-green blocks in
+     daylight -- and the standard says the accent covers less than a fifth of the screen.
+     A soft wash of the accent with accent text says "you are here" just as clearly and
+     leaves the one filled element on the screen to the thing you would actually press.
+     Listed AFTER the rules that fill them, so these win without another !important fight. */
+  body.ui-v2 #join-tabs .jtab.active,
+  body.ui-v2 .hub-btn.active,
+  body.ui-v2 .icon-btn.active,
+  body.ui-v2 .icon-btn[aria-pressed="true"],
+  body.ui-v2 #home-filter-public.active,
+  body.ui-v2 #home-filter-favs.active {
+    background: color-mix(in srgb, var(--v2-acc) 15%, transparent) !important;
+    color: var(--v2-acc) !important;
+    border: 1px solid color-mix(in srgb, var(--v2-acc) 42%, transparent) !important;
+    box-shadow: none !important;
+  }
+  body.ui-v2 .hub-btn.active .licon,
+  body.ui-v2 .icon-btn.active .licon,
+  body.ui-v2 #join-tabs .jtab.active .licon { color: var(--v2-acc) !important; }
+  /* The unread count on an active nav row rode on the on-accent ink, which only made sense
+     while the row was filled. */
+  body.ui-v2 .hub-btn.active .hub-count {
+    background: var(--v2-acc) !important; color: var(--v2-on-acc) !important;
+  }
+
+  /* The target's name, sitting above its distance. */
+  /* One rule, not two. I wrote this selector twice in a single build, which is the exact
+     habit tools/css-dupes.mjs now counts -- the properties happened not to collide, so it
+     would have sat there unnoticed until one day they did. */
+  body.ui-v2 #radar-for {
+    display: block !important;
+    font: 700 12px/1.2 var(--v2-mono); letter-spacing: .06em;
+    color: var(--v2-acc); margin-bottom: 2px;
+    max-width: 88%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    /* It is a control, so it looks like one: a tap target that shows what tapping does. */
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+    padding: 6px 10px; min-height: 32px;
+    border: 1px solid color-mix(in srgb, var(--v2-acc) 42%, transparent);
+    border-radius: 999px; width: fit-content; margin-inline: auto;
+  }
+  body.ui-v2 #radar-for:empty { display: none !important; }
+  /* The companion toggle: same pill, quieter, because it is a preference and not the subject. */
+  body.ui-v2 #radar-only {
+    display: block !important; cursor: pointer; -webkit-tap-highlight-color: transparent;
+    font: 700 10.5px/1 var(--v2-mono); letter-spacing: .06em;
+    color: var(--v2-ink3); border: 1px solid var(--v2-line);
+    border-radius: 999px; padding: 6px 10px; min-height: 30px;
+    width: fit-content; margin: 4px auto 0;
+  }
+  body.ui-v2 #radar-only:empty { display: none !important; }
+  body.ui-v2 #radar-only[data-on="1"] { color: var(--v2-acc); border-color: color-mix(in srgb, var(--v2-acc) 42%, transparent); }
+  /* Set apart from the name so it reads as the button it is, not as part of the text. */
+  body.ui-v2 #radar-for::after {
+    content: '✕'; margin-left: 8px; opacity: .8; font-weight: 700;
+  }
+  body.ui-v2 #radar-for:active { background: color-mix(in srgb, var(--v2-acc) 15%, transparent); }
+
+  /* ── Instrument switcher ──────────────────────────────────────────────────────────────
+     Sits in each panel's header. Four instruments that each knew only about themselves is
+     how three of them went unfound for weeks. */
+  /* Scrolls rather than wraps: wrapping pushed ACTIVITY onto a second line and made the
+     header a third taller on a phone, stealing it from the scope. */
+  .fi-tools {
+    display: flex; gap: 6px; margin-left: auto;
+    flex-wrap: nowrap; overflow-x: auto; min-width: 0;
+    scrollbar-width: none;
+  }
+  .fi-tools::-webkit-scrollbar { display: none; }
+  .fi-tools .fi-tool { flex: 0 0 auto; }
+  /* The switcher already names the screen -- the lit chip says RADAR. Keeping the <h3> too
+     meant two labels fighting for one row, and the heading lost: it rendered as "R..". */
+  /* Hidden when it merely repeats the screen name -- the lit chip in the switcher already
+     says RADAR -- and shown when it is naming the thing the scope is aimed at, which is the
+     question "what is this pointing at?" answered on screen instead of by asking. */
+  body.ui-v2 .fi-head h3:not([data-live]) { display: none !important; }
+  body.ui-v2 .fi-head h3[data-live] {
+    font-family: var(--v2-geo) !important;
+    font-size: 15px !important; font-weight: 600 !important;
+    letter-spacing: .06em; color: var(--v2-acc) !important;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    min-width: 0; max-width: 40%;
+  }
+  body.ui-v2 .fi-tool {
+    appearance: none; cursor: pointer;
+    background: var(--v2-e2); border: 1px solid var(--v2-line);
+    color: var(--v2-ink3); border-radius: 10px;
+    /* Tight enough that all four fit a 412px phone without scrolling -- a switcher whose
+       whole job is "these other instruments exist" fails if half of it is off-screen. */
+    padding: 8px 7px; min-height: 36px;
+    font: 700 10.5px/1 var(--v2-mono); letter-spacing: .04em; text-transform: uppercase;
+  }
+  body.ui-v2 .fi-tool.is-on {
+    background: color-mix(in srgb, var(--v2-acc) 15%, transparent);
+    border-color: color-mix(in srgb, var(--v2-acc) 42%, transparent);
+    color: var(--v2-acc);
+  }
+  /* Present but not available -- better than absent, which reads as "never existed". */
+  body.ui-v2 .fi-tool-off { opacity: .45; }
+
+  /* ── Crew strip: the empty half of the bar on a desktop window ─────────────────────────
+     Hidden below 900px. A phone needs that space for the buttons, and the People sheet is
+     the right home for this there. */
+  #crew-strip, #crew-strip-wrap { display: none; }
+  @media (min-width: 900px) {
+    /* 1106: "how do i scroll to the right on this bar" (Jace, PC). The strip hid its scrollbar
+       and a mouse wheel only scrolls up/down, so names past the edge were unreachable. Now the
+       wheel scrolls it sideways and arrows show at whichever end has more names. */
+    /* The row itself must be allowed to be narrower than its contents, or it grows past the
+       window and the names are cut off by the window edge instead of scrolling. */
+    body.ui-v2 .topbar-row2 { min-width: 0; flex-wrap: nowrap; }
+    body.ui-v2 #crew-strip-wrap {
+      display: flex; align-items: center; gap: 6px; position: relative;
+      flex: 1 1 auto; min-width: 0; margin-left: 14px;
+    }
+    body.ui-v2 #crew-strip {
+      display: flex; align-items: center; gap: 8px;
+      flex: 1 1 auto; min-width: 0;
+      overflow-x: auto; scrollbar-width: none; scroll-behavior: smooth;
+    }
+    body.ui-v2 .cs-arrow {
+      flex: 0 0 auto; width: 40px; height: 44px; border-radius: 12px;
+      display: flex; align-items: center; justify-content: center; cursor: pointer;
+      background: var(--v2-e2, #1f262d); border: 1px solid var(--v2-acc, var(--accent));
+      color: var(--v2-acc, var(--accent)); padding: 0;
+    }
+    body.ui-v2 .cs-arrow:hover { background: color-mix(in srgb, var(--v2-acc, var(--accent)) 18%, transparent); }
+    body.ui-v2 .cs-arrow:focus-visible { outline: 2px solid var(--v2-acc, var(--accent)); outline-offset: 2px; }
+    body.ui-v2 .cs-arrow[hidden] { display: none; }
+    body.ui-v2 #crew-strip::-webkit-scrollbar { display: none; }
+  }
+  body.ui-v2 .cs-chip {
+    flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
+    height: 44px; padding: 0 12px 0 6px;
+    background: var(--v2-e2); border: 1px solid var(--v2-line);
+    border-radius: 12px; cursor: pointer; max-width: 230px;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body.ui-v2 .cs-chip:hover { background: var(--v2-e2h); }
+  body.ui-v2 .cs-av {
+    width: 30px; height: 30px; border-radius: 50%; flex: 0 0 auto;
+    background-size: cover; background-position: center;
+    display: grid; place-items: center;
+    font: 700 11px/1 var(--v2-mono); color: #0C1113;
+    border: 2px solid transparent;
+  }
+  body.ui-v2 .cs-txt { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  body.ui-v2 .cs-name {
+    font: 600 14px/1.15 var(--v2-txt); color: var(--v2-ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  /* The number is the point of the chip, so it is mono and tabular -- a distance that
+     reflows as it counts down is harder to read at a glance than one that does not. */
+  body.ui-v2 .cs-meta {
+    font: 500 11.5px/1.15 var(--v2-mono); font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  body.ui-v2 .cs-live { color: var(--v2-ok); }
+  body.ui-v2 .cs-stale { color: var(--v2-ink3); }
+
+  /* ── Top bar row 1: the crew name gets its own line ───────────────────────────────────
+     It was one flex row with the wordmark, the crew chip, a lock, Rooms and EXIT all sharing
+     a phone's width, so the only item with a variable length was the one that got cut --
+     "Our Cr...". A grid instead: the left column is the identity block, wordmark above and
+     crew name below it, and the two buttons sit in their own columns spanning both rows.
+     The name goes from about a third of the bar to nearly all of it. */
+  body.ui-v2 .topbar-row1 {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: "name rooms exit" "crew rooms exit";
+    column-gap: 10px; row-gap: 1px;
+    align-items: center;
+  }
+  body.ui-v2 .topbar-row1 .app-name { grid-area: name; align-self: end; }
+  body.ui-v2 .topbar-row1 .group-chip {
+    grid-area: crew; align-self: start;
+    max-width: none !important;      /* was 62% of the bar, competing with the buttons */
+    width: 100%; min-width: 0;
+    justify-content: flex-start;
+    min-height: 38px;                /* the row is two lines now; 44 would make the bar tall */
+    margin: 0 -8px 0 -8px;
+  }
+  /* The name itself can now use the whole column, and only elides if it truly runs out. */
+  body.ui-v2 #group-name-label {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  body.ui-v2 .topbar-row1 #room-switch-btn { grid-area: rooms; align-self: center; }
+  body.ui-v2 .topbar-row1 #switch-group-btn { grid-area: exit; align-self: center; }
+  /* On a wide window the two rows sit side by side and the base rule makes row 1
+     `flex: 0 0 auto` -- as wide as its contents and no wider. Giving the NAME its own line
+     then achieves nothing, because the column it lives in still shrinks to fit. This is why
+     the 926 fix worked on a phone and not on the desktop app. */
+  @media (orientation: landscape) and (min-width: 760px) {
+    body.ui-v2 .topbar-row1 {
+      flex: 0 1 420px !important;
+      min-width: 320px;
+    }
+  }
+  /* The crew name is the title of the screen; at this size it can afford to look like one. */
+  body.ui-v2 #group-name-label { font-size: 17px; font-weight: 600; }
+
+  /* ── Lists: crews and people ──────────────────────────────────────────────────────────
+     The row is not the content; the name is. 909 took the raised slab away, this gives the
+     name the weight the slab used to carry, and drops the second line into mono so a status
+     and a time read as data rather than as more prose. */
+  body.ui-v2 .room-name,
+  body.ui-v2 .pname,
+  body.ui-v2 .uname {
+    font-family: var(--v2-txt) !important;
+    font-size: 17px !important; font-weight: 600 !important;
+    letter-spacing: .01em; color: var(--v2-ink) !important;
+  }
+  body.ui-v2 .room-meta,
+  body.ui-v2 .pmeta,
+  body.ui-v2 .ustatus {
+    font-family: var(--v2-mono) !important;
+    font-size: 13px !important; font-weight: 500 !important;
+    letter-spacing: .01em;
+    font-variant-numeric: tabular-nums;
+  }
+  /* .ustatus carries an inline colour per status (live / parked / off), so only the rows
+     that do NOT set one fall back to the token -- hence no colour here. .room-meta has no
+     inline colour and does. */
+  body.ui-v2 .room-meta,
+  body.ui-v2 .pmeta { color: var(--v2-ink3) !important; }
+  /* The avatar is an identifier, not an ornament: one size, a hairline, and the person's own
+     map colour showing through. */
+  body.ui-v2 .user-avatar {
+    width: 40px !important; height: 40px !important;
+    border: 1px solid var(--v2-line2) !important;
+    font-size: 13px !important; font-weight: 700 !important;
+    font-family: var(--v2-mono) !important;
+  }
+  /* The chevron stops being grey furniture and becomes the accent -- it is the only thing in
+     the row saying "this opens". */
+  body.ui-v2 .room-join-arrow { color: var(--v2-acc) !important; }
+
+  /* Status chips (LIVE / PAUSED / OFF). These were a dark tint with saturated ink, which is
+     right on pine and wrong on stone -- a dark chip on a light row reads as a hole punched
+     in it. Tokenised so daylight gets a pale tint with dark ink instead, same shape. */
+  body.ui-v2 .user-item span[style*="--v2-chip"] { font-family: var(--v2-mono) !important; }
+
+  /* ── Daylight ─────────────────────────────────────────────────────────────────────────
+     The Field rule has always said a tool used outdoors must have a bright mode with
+     near-black text, and GroundLink has only ever had night. Pine & Powder has no light
+     mode to copy, so this is built in its spirit -- stone and mist rather than pine and
+     slate -- with the one adjustment that matters: the accent is pushed down until it
+     actually passes contrast on a light ground instead of smearing across it. Gold at
+     #F0A500 on white is 1.9:1, which is unreadable; #7A5100 is 6.4:1.
+     Driven by .v2-day on <body>, set from the Daylight setting (follow phone / day / night). */
+  body.ui-v2.v2-day {
+    color-scheme: light;
+    --bg:      #F2F3F1;
+    --surface: #FFFFFF;
+    --border:  #CBCEC8;
+    --text:    #0C1113;
+    --muted:   rgba(12,17,19,.64);
+    --accent:  #3D6B12;
+    --danger:  #B3261E;
+    --v2-e0: #F2F3F1;
+    --v2-e1: #FFFFFF;
+    --v2-e1h: #FFFFFF;
+    --v2-e2: #EAEBE7;
+    --v2-e2h: #DFE1DB;
+    --v2-recess: #E6E7E3;
+    --v2-line: rgba(12,17,19,.15);
+    --v2-line2: rgba(12,17,19,.28);
+    --v2-ink: #0C1113;
+    --v2-ink2: rgba(12,17,19,.84);
+    --v2-ink3: rgba(12,17,19,.64);
+    --v2-acc: #3D6B12;
+    --v2-acc2: #4E7A1E;
+    --v2-cool: #1C5A66;
+    --v2-ok: #3D6B12;
+    --v2-bad: #B3261E;
+    --accent2: #8A4B0B;
+    --tint: #0C1113;
+    --v2-scrim: rgba(255,255,255,.94);
+    /* On a light ground the gold gradient is unreadable whatever ink goes on it, so daylight
+       uses the flat darkened accent with white ink -- 6.4:1 instead of 1.9:1. The surface
+       gradients flatten too: a gradient between two near-whites is just banding. */
+    /* Pale tint, dark ink -- the same chip, right way up for stone. Measured: 6.9:1 and
+       7.4:1 against their own backgrounds. */
+    --v2-chip-ok-bg: #DCEFD0;   --v2-chip-ok-ink: #205C12;
+    --v2-chip-warn-bg: #F6E6C8; --v2-chip-warn-ink: #6B4400;
+    --v2-on-ok: #FFFFFF;
+    --v2-on-acc: #FFFFFF;
+    --v2-acc-grad: #3D6B12;
+    --v2-e1-grad: #FFFFFF;
+    --v2-e2-grad: #EAEBE7;
+    /* The entry photograph still needs darkening at top and bottom for the text over it --
+       it is a photograph in both themes -- but far less of it in daylight. */
+    --v2-home-grad: linear-gradient(180deg,
+      rgba(243,245,240,.94) 0%, rgba(243,245,240,.82) 34%, rgba(243,245,240,.93) 68%, rgba(243,245,240,.99) 100%);
+    /* Depth, rebuilt for light. The dark theme lifts a surface with a white top highlight and
+       a black lip; on stone that reads as grime. Here a surface lifts with a soft shadow and
+       nothing else, and a well is a tint rather than a hole. */
+    --v2-raise:
+      0 1px 2px rgba(12,17,19,.10),
+      0 6px 16px -10px rgba(12,17,19,.28);
+    --v2-well:
+      inset 0 1px 3px rgba(12,17,19,.14);
+  }
+  /* Satellite imagery is the same photograph whatever the theme, so the scrims that sit ON
+     the map keep dark text-on-image treatment even in daylight -- a white chip over sunlit
+     pasture is worse than a dark one. Only the chrome changes. */
+  body.ui-v2.v2-day .mapboxgl-canvas-container { filter: none; }
+
+  /* ── Type: the part that actually answers "hard to read" ──────────────────────────────
+     Sizes, not colours. Body goes 13–14px → 17px/1.6, labels get tracking and the accent
+     instead of being whispered in grey, and readouts become tabular mono so a distance
+     does not reflow as it counts down. */
+  body.ui-v2 { font-size: 17px; line-height: 1.6; }
+  body.ui-v2 .section-title,
+  body.ui-v2 .lbl-caps {
+    font-family: var(--v2-mono) !important;
+    font-size: 12px !important; font-weight: 700 !important;
+    letter-spacing: .16em !important; text-transform: uppercase;
+    color: var(--v2-acc) !important;
+  }
+  /* Anything that is a measurement lines up and never reflows mid-count. */
+  body.ui-v2 .mk-speed, body.ui-v2 .mk-age,
+  body.ui-v2 .fi-val, body.ui-v2 .read-val {
+    font-family: var(--v2-mono) !important;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── Panels: raised housings, opaque, with a real bevel ───────────────────────────────── */
+  body.ui-v2 .join-section,
+  body.ui-v2 #member-sheet,
+  body.ui-v2 #layer-sheet .sheet-body,
+  body.ui-v2 .pin-sheet,
+  body.ui-v2 #chat-panel,
+  body.ui-v2 #user-drawer,
+  body.ui-v2 #saved-pins-drawer,
+  body.ui-v2 #tracks-drawer,
+  body.ui-v2 #track-detail-drawer,
+  body.ui-v2 #places-drawer {
+    background: linear-gradient(158deg, var(--v2-e1h), var(--v2-e1) 70%) !important;
+    border: 1px solid var(--v2-line) !important;
+    border-radius: var(--v2-r) !important;
+    box-shadow: var(--v2-raise) !important;
+  }
+  /* Drawers are anchored to an edge, so square off the side that touches it. */
+  body.ui-v2 #user-drawer, body.ui-v2 #saved-pins-drawer, body.ui-v2 #tracks-drawer,
+  body.ui-v2 #track-detail-drawer, body.ui-v2 #places-drawer, body.ui-v2 #member-sheet {
+    border-radius: var(--v2-r) var(--v2-r) 0 0 !important;
+  }
+
+  /* ── Rows and list items: raised widgets, a step lighter than the panel ───────────────── */
+  body.ui-v2 .room-item,
+  body.ui-v2 #crews-list > div,
+  body.ui-v2 #people-list > div,
+  body.ui-v2 #talk-list > div,
+  body.ui-v2 .trk-row,
+  body.ui-v2 #saved-pins-list > div {
+    /* Flat. Each of these rows used to carry a gradient, an inner top highlight, an inner
+       bottom shadow and a drop shadow -- four effects, repeated down the list. At eight
+       crews that is thirty-two pieces of decoration competing with eight words. The row is
+       not the content; the name is. A hairline between rows does the whole job. */
+    background: transparent !important;
+    border: none !important;
+    border-bottom: 1px solid var(--v2-line) !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    transition: background .14s ease;
+  }
+  body.ui-v2 .room-item:last-child,
+  body.ui-v2 #crews-list > div:last-child,
+  body.ui-v2 #people-list > div:last-child,
+  body.ui-v2 #talk-list > div:last-child,
+  body.ui-v2 .trk-row:last-child,
+  body.ui-v2 #saved-pins-list > div:last-child { border-bottom: none !important; }
+  /* Pressed state has to do the work the raised edge used to: it is now the only thing that
+     says these are tappable, so it is unmistakable rather than subtle. */
+  body.ui-v2 .room-item:active,
+  body.ui-v2 #crews-list > div:active,
+  body.ui-v2 #people-list > div:active,
+  body.ui-v2 #talk-list > div:active,
+  body.ui-v2 .trk-row:active,
+  body.ui-v2 #saved-pins-list > div:active { background: var(--v2-e2h) !important; }
+  /* The name carries the weight the slab used to. These lists are scanned, often in sun,
+     so the thing being scanned is the biggest thing in the row. */
+  /* .uname / .ustatus moved to the single "Lists" block above (916). Two competing
+     definitions of the same selector is how the 17px name silently rendered at 16px. */
+  /* Mouse only, and flat. Two problems with what was here: it lifted the row and gave it
+     back the raised shadow the new look just removed, and it was NOT behind a pointer query
+     -- so on a phone the row you last tapped stayed lifted and shadowed, the same sticky
+     :hover that put a permanent box on two toolbar buttons in 887. The other hover rules
+     moved behind this query then; these ui-v2 ones were missed because there were two
+     copies of the selector and only one was the real style. */
+  @media (hover: hover) and (pointer: fine) {
+    body.ui-v2 .room-item:hover, body.ui-v2 .trk-row:hover {
+      background: var(--v2-e2) !important;
+    }
+  }
+
+  /* ── The dock: the five hub buttons become circular controls that carry their own state ── */
+  body.ui-v2 #home-hub {
+    display: flex !important; gap: 10px; justify-content: space-between;
+    padding: 7px !important; border-radius: 999px !important;
+    background: var(--v2-recess) !important;
+    box-shadow: var(--v2-well) !important;
+    border: none !important;
+  }
+  body.ui-v2 .hub-btn {
+    flex: 1; display: flex !important; flex-direction: column; align-items: center; gap: 4px;
+    padding: 10px 4px !important; border: none !important; border-radius: 999px !important;
+    background: transparent !important; color: var(--v2-ink3) !important;
+    font-size: 12px !important; font-weight: 700 !important; letter-spacing: .01em;
+    position: relative; transition: color .16s ease, background .16s ease;
+  }
+  body.ui-v2 .hub-btn .licon { width: 20px !important; height: 20px !important; }
+  /* A second .hub-btn.active lived here and beat every rule above it. Removed: the
+     selected state has one home now. */
+  /* A count belongs ON the control, not discovered after tapping it. */
+  body.ui-v2 .hub-btn .hub-count {
+    position: absolute; top: 4px; right: calc(50% - 22px);
+    min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px;
+    background: var(--v2-ok); color: var(--v2-on-ok);
+    font-size: 11px; font-weight: 800; line-height: 17px; text-align: center;
+  }
+  /* .hub-btn.active .hub-count -> the single block below. */
+
+  /* ── Buttons ─────────────────────────────────────────────────────────────────────────── */
+  body.ui-v2 .btn-primary,
+  body.ui-v2 #all-crews-btn,
+  body.ui-v2 #front-share-btn {
+    border: none !important; border-radius: var(--v2-rs) !important;
+    background: linear-gradient(150deg, var(--v2-acc2), var(--v2-acc)) !important;
+    color: var(--v2-on-acc) !important; font-weight: 800 !important;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 6px 14px -8px rgba(245,165,36,.55) !important;
+  }
+  body.ui-v2 .btn-primary:active, body.ui-v2 #all-crews-btn:active { transform: translateY(1px); }
+  /* Secondary: raised, not an outline. An outlined button on dark reads as disabled. */
+  body.ui-v2 #new-group-section button,
+  /* Every button on the map toolbar, named by WHERE it is rather than by id. The list used to
+     be hunt / 3D / zoom-in / zoom-out / layers, so the north arrow never got a housing and
+     the radar button added in 880 did not either -- "the buttons circled do not all look the
+     same", and they were right. A by-id list silently excludes whatever is added next, which
+     is exactly what happened. #locate-me keeps its own accent treatment, and the two flyout
+     menus inside the bar carry their own look. */
+  body.ui-v2 #map-controls button:not(#locate-me):not(.locate-opt):not(.north-opt) {
+    background: linear-gradient(160deg, var(--v2-e2h), var(--v2-e2)) !important;
+    border: 1px solid var(--v2-line) !important;
+    color: var(--v2-ink2) !important;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 4px 10px -6px rgba(0,0,0,.9) !important;
+  }
+
+  /* ── Segmented controls sink INTO the surface ────────────────────────────────────────── */
+  body.ui-v2 #home-filter, body.ui-v2 #join-tabs,
+  body.ui-v2 .seg-row {
+    background: var(--v2-recess) !important;
+    box-shadow: var(--v2-well) !important;
+    border: none !important; border-radius: 999px !important; padding: 4px !important;
+  }
+  /* The dock. It sits on satellite imagery -- fields, timber, bright stubble, all in the same
+     frame -- so it needs enough of its own ground under it that white icons read on any of
+     them. It was 4px of padding around a near-black fill with no edge, which left the icons
+     looking like they were floating on the map rather than sitting on a control. "Need a
+     little more background." More fill, more room around the buttons, and a hairline so the
+     bar has an edge instead of fading into whatever is behind it. */
+  body.ui-v2 #map-controls {
+    background: rgba(10, 13, 18, .95) !important;
+    border: 1px solid var(--v2-line2) !important;
+    border-radius: 20px !important;
+    padding: 7px 9px !important;
+    box-shadow: 0 10px 26px -14px rgba(0,0,0,.95) !important;
+  }
+  body.ui-v2 #home-filter button, body.ui-v2 #join-tabs .jtab {
+    border: none !important; border-radius: 999px !important; background: transparent !important;
+    color: var(--v2-ink3) !important; font-weight: 700 !important;
+  }
+  body.ui-v2 #home-filter button.active, body.ui-v2 #join-tabs .jtab.active {
+    /* Was a filled accent gradient; the soft treatment is defined once, above. */
+    color: var(--v2-acc) !important;
+    background: color-mix(in srgb, var(--v2-acc) 15%, transparent) !important;
+    box-shadow: none !important;
+  }
+
+  /* ── Instrument panels (radar, compass, satellites, activity) ─────────────────────────
+     Screen 5, and the last. Already the quietest screens in the app, so this is tightening:
+     the gold hairline and tracked caps the other screens use, and controls flattened so the
+     SCOPE is the only thing on the panel that looks like an object. */
+  body.ui-v2 .fi-head {
+    border-bottom: 1px solid color-mix(in srgb, var(--tint) 55%, transparent) !important;
+    padding-bottom: 10px !important;
+  }
+  body.ui-v2 .fi-head h3 {
+    font-family: var(--v2-geo) !important;
+    font-weight: 600 !important;
+    font-size: 13px !important;
+    letter-spacing: .18em !important;
+    text-transform: uppercase;
+  }
+  /* Rounded rectangles, not pills. radius 15 on a button containing the word "Map" is an
+     oval, and it sat next to a circular close button looking like neither. */
+  body.ui-v2 .fi-btn { border-radius: 12px !important; }
+  /* The split-view toggle is marked up as .fi-x -- the CIRCULAR close button -- but contains
+     the word "Map" rather than an X. A 38px circle with a word in it stretches, and a 50%
+     radius on the result is an oval. Same shape fault as the top-bar icon buttons. */
+  body.ui-v2 #radar-split-btn {
+    width: auto !important; min-width: 0 !important; height: 38px !important;
+    padding: 0 14px !important; border-radius: 12px !important;
+    font: 700 11.5px/1 var(--v2-mono) !important;
+    letter-spacing: .1em; text-transform: uppercase;
+  }
+  body.ui-v2 .fi-head .fi-btn { flex: 0 0 auto; padding: 10px 16px !important; font-size: 14px !important; }
+  body.ui-v2 .fi-x,
+  body.ui-v2 .fi-btn {
+    /* Was a white tint, a white border and white text -- which is a control that only exists
+       when something dark sits behind it. In daylight all three vanished at 1.09:1. */
+    background: var(--v2-e2) !important;
+    border: 1px solid var(--v2-line2) !important;
+    box-shadow: none !important;
+    color: var(--v2-ink) !important;
+    font-family: var(--v2-txt) !important;
+    font-weight: 600 !important;
+  }
+  body.ui-v2 .fi-x:active, body.ui-v2 .fi-btn:active { background: var(--v2-e2h) !important; }
+  /* One filled control per panel, same rule as the pin popup. */
+  body.ui-v2 .fi-btn.pri {
+    background: var(--accent) !important; border-color: var(--accent) !important;
+    color: var(--v2-on-acc) !important; font-weight: 700 !important; box-shadow: none !important;
+  }
+  body.ui-v2 .fi-btn.dan {
+    background: transparent !important; border: 1px solid rgba(248,81,73,.55) !important;
+    color: var(--danger) !important; box-shadow: none !important;
+  }
+  /* The range pills stop being sunk into a well -- the only pill shape in here, and it was
+     the heaviest object on a screen whose subject is a circle. */
+  body.ui-v2 .fi-pills {
+    background: var(--v2-e2) !important;
+    border: 1px solid var(--v2-line) !important;
+    box-shadow: none !important;
+  }
+  body.ui-v2 .fi-pills button[aria-pressed="true"] {
+    background: var(--accent) !important; color: var(--v2-on-acc) !important; box-shadow: none !important;
+  }
+  /* Activity tiles: flat with a hairline, so six of them do not read as six raised slabs --
+     the same fix the crew and people rows got. */
+  body.ui-v2 .fi-tile {
+    background: var(--v2-e2) !important;
+    border: 1px solid var(--v2-line) !important;
+    box-shadow: none !important;
+  }
+
+
+  /* ── Pin popup ────────────────────────────────────────────────────────────────────────
+     Screen 4. This one sits directly ON the satellite image, so it follows the top bar's
+     rule rather than the entry screen's: solid, flat, one accent, out of the way. */
+  body.ui-v2 .mapboxgl-popup-content {
+    /* Solid. It was 82% with a 10px backdrop blur, sitting over imagery -- the muddy-text
+       case again, and the worst place for it, because the line under the name is a
+       coordinate you might be reading out loud to somebody. */
+    background: var(--v2-e1) !important;
+    backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+    border: 1px solid var(--v2-line2) !important;
+    border-top: 2px solid var(--accent) !important;
+    border-radius: 14px !important;
+    padding: 12px 13px !important;
+    box-shadow: 0 14px 30px -18px rgba(0,0,0,.95) !important;
+  }
+  body.ui-v2 .pop-cat {
+    font-family: var(--v2-geo) !important;
+    font-size: 10.5px !important; font-weight: 600 !important;
+    letter-spacing: .2em !important;
+  }
+  body.ui-v2 .pop-label {
+    font-family: var(--v2-geo) !important;
+    font-size: 18px !important; font-weight: 600 !important; letter-spacing: .04em;
+    color: var(--v2-ink) !important;
+  }
+  body.ui-v2 .pop-coords, body.ui-v2 .pop-dist, body.ui-v2 .pop-meta {
+    font-family: var(--v2-mono) !important;
+    font-variant-numeric: tabular-nums;
+  }
+  body.ui-v2 .pop-coords { font-size: 12px !important; color: var(--v2-ink3) !important; }
+  body.ui-v2 .pop-meta { font-size: 12.5px !important; color: var(--v2-ink3) !important; }
+  /* The buttons were WHITE -- not by choice. .pop-btn never set a background at all, so
+     every one fell through to the browser's default button, and four white blocks shouted
+     over the one action that is actually primary. They are outlines now, with Navigate the
+     only filled thing in the popup.
+     Height goes to 44px as well: they were about 30 tall, under the minimum for something
+     you tap with cold hands, let alone gloves. */
+  body.ui-v2 .pop-btn {
+    background: transparent !important;
+    border: 1px solid var(--v2-line2) !important;
+    color: var(--v2-ink) !important;
+    font-family: var(--v2-txt) !important;
+    border-radius: 11px !important;
+    min-height: 44px; padding: 8px 6px !important;
+    font-size: 13px !important; font-weight: 600 !important;
+  }
+  body.ui-v2 .pop-btn:active { background: var(--v2-e2h) !important; }
+  body.ui-v2 .pop-edit {
+    background: var(--accent) !important; border-color: var(--accent) !important;
+    color: var(--v2-on-acc) !important; font-weight: 700 !important;
+  }
+  body.ui-v2 .pop-save { background: transparent !important; color: var(--accent) !important; border-color: color-mix(in srgb, var(--tint) 55%, transparent) !important; }
+  body.ui-v2 .pop-save.is-saved { color: var(--v2-ink3) !important; border-color: var(--v2-line2) !important; }
+  body.ui-v2 .pop-del { background: transparent !important; color: var(--danger) !important; border-color: rgba(248,81,73,.55) !important; }
+
+  /* ── Top bar ─────────────────────────────────────────────────────────────────────────── */
+  body.ui-v2 #topbar {
+    /* Solid and flat. The old gradient faded to 86% at the bottom, so satellite imagery
+       showed through exactly where the crew name sits -- the one line on this bar you have
+       to read at a glance in sun. One gold hairline underneath is the whole decoration, the
+       same single rule that closes the entry screen's title block. */
+    background: var(--v2-e1) !important;
+    border-bottom: 1px solid color-mix(in srgb, var(--tint) 55%, transparent) !important;
+    box-shadow: 0 10px 26px -20px rgba(0,0,0,.95) !important;
+    backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+  }
+  /* The wordmark, quiet. On the entry screen it is the hero; here the map is, so it drops to
+     a tracked label and gives up the gold -- the hairline below already carries the colour,
+     and two gold things in one bar is one too many. */
+  body.ui-v2 .app-name {
+    font-family: var(--v2-geo) !important;
+    font-size: 11px !important; font-weight: 600 !important;
+    letter-spacing: .24em !important;
+    color: rgba(255,255,255,.92) !important;
+    text-shadow: none !important;
+  }
+  /* The crew name is the one thing on this bar you actually read, so it stops being a
+     bordered pill competing with the buttons and becomes the biggest text here. The tap
+     target keeps its full height -- it opens room info and it is used with gloves on. */
+  body.ui-v2 .group-chip {
+    background: transparent !important;
+    border: none !important;
+    border-radius: 10px !important;
+    padding: 6px 8px !important;
+    min-height: 44px;
+    font-family: var(--v2-geo) !important;
+    font-size: 15px !important; font-weight: 600 !important;
+    letter-spacing: .05em !important;
+    color: #fff !important;
+    text-shadow: none !important;
+    max-width: min(52vw, 230px) !important;
+  }
+  body.ui-v2 .group-chip:active { background: rgba(255,255,255,.07) !important; }
+  /* Controls flatten to match the band they sit in. The raised gradient and inner highlight
+     made seven buttons read as seven raised objects; a hairline is enough to say "tappable"
+     when everything around it is flat. */
+  body.ui-v2 .topbar-row2 .icon-btn {
+    background: var(--v2-e2) !important;
+    border: 1px solid var(--v2-line) !important;
+    box-shadow: none !important;
+  }
+  body.ui-v2 .topbar-row2 .icon-btn:active { background: var(--v2-e2h) !important; }
+  /* Spread them evenly instead of letting the row stretch each one. */
+  body.ui-v2 .topbar-row2 { gap: 8px !important; justify-content: space-between !important; }
+  @media (min-width: 760px) {
+    body.ui-v2 .topbar-row2 { justify-content: flex-start !important; gap: 10px !important; }
+  }
+  /* 1035: seven fixed-size buttons plus gaps are wider than a small phone (Galaxy S25, 360 px),
+     so the gear was cut in half. Below tablet width they share the row equally instead. */
+  @media (max-width: 759px) {
+    body.ui-v2 .topbar-row2 { gap: 5px !important; }
+    body.ui-v2 .topbar-row2 .icon-btn { flex: 1 1 0 !important; min-width: 0 !important; padding-left: 0 !important; padding-right: 0 !important; }
+  }
+  /* Rooms and Exit: outline only, so the bar has no filled blocks of colour in it at all. */
+  /* "Rooms" beside the glyph at every width. A bare map icon between the crew chip and a red
+     EXIT does not say "switch to another crew", and this button went unrecognised. */
+  body.ui-v2 #room-switch-btn .rs-label { display: inline !important; }
+  body.ui-v2 #room-switch-btn {
+    gap: 5px;
+    background: transparent !important;
+    border: 1px solid color-mix(in srgb, var(--tint) 55%, transparent) !important;
+    box-shadow: none !important;
+    min-height: 36px;
+  }
+  body.ui-v2 #switch-group-btn {
+    background: transparent !important;
+    border: 1px solid rgba(248,81,73,.55) !important;
+    box-shadow: none !important;
+    min-height: 36px;
+  }
+  /* A second body.ui-v2 .icon-btn lived here with border-radius:50% and no width. The base
+     rule gives .icon-btn `flex: 1`, so it stretched to 88x40 and a 50% radius on that box is
+     an ELLIPSE -- the oval buttons. Removed; the 42x42 square above is the one definition. */
+  /* A second .icon-btn.active lived here. Removed, same reason. */
+
+  /* ── Typography floor. Nothing under 12px; no secondary text dimmer than 64%. ─────────── */
+  body.ui-v2 .join-section-title, body.ui-v2 .field-label, body.ui-v2 .section-title {
+    font-size: 12px !important; font-weight: 700 !important;
+    letter-spacing: .13em !important; text-transform: uppercase !important;
+    color: var(--v2-ink3) !important;
+  }
+  /* .room-name / .room-meta likewise. .pname and .pmeta are the same two roles under
+     different class names, so they join the one block above rather than keeping a private
+     15px copy here. */
+
+  /* ── Keyboard focus. The standard requires it and there was none. ────────────────────── */
+  body.ui-v2 button:focus-visible, body.ui-v2 input:focus-visible, body.ui-v2 [tabindex]:focus-visible {
+    outline: 2px solid var(--v2-acc2) !important; outline-offset: 2px !important;
+  }
+
+  /* ══ THE SKELETON CHANGE ═══════════════════════════════════════════════════════════════
+     At desktop width the home card stops being a narrow column. The gauge and the dock move
+     into a left rail; the list the dock controls fills the main area and is ALWAYS visible.
+     Tapping a dock button changes what you are already looking at, instead of changing
+     something further down the page. This is also the "fill the space" fix: the card grows to
+     use the window rather than leaving two empty gutters.
+     ════════════════════════════════════════════════════════════════════════════════════ */
+  @media (min-width: 1100px) {
+    body.ui-v2 #join-screen .join-card {
+      max-width: min(1180px, 94vw) !important;
+      width: min(1180px, 94vw) !important;
+    }
+    /* 1028: the panel sits INSIDE the card's padding, so it fills the card rather than copying
+       the card's width -- copying it pushed the right edge ~14px past the card (Jace's PC,
+       2026-11-18: "the right edge of the window is being cut off"). */
+    body.ui-v2 #join-screen #panel-join {
+      max-width: 100% !important;
+      width: 100% !important;
+    }
+    body.ui-v2 #panel-join {
+      display: grid !important;
+      grid-template-columns: minmax(0, 330px) minmax(0, 1fr);
+      grid-template-areas:
+        "rail  main"
+        "rail  main";
+      align-items: start;
+      column-gap: 18px; row-gap: 12px;
+    }
+    /* Rail: identity, the anchor gauge, the dock. */
+    body.ui-v2 #panel-join > #home-name-row,
+    body.ui-v2 #panel-join > #home-anchor,
+    body.ui-v2 #panel-join > #acct-status,
+    body.ui-v2 #panel-join > #home-hub { grid-column: 1; }
+    /* Main: whatever the dock selected, plus the always-available actions. */
+    body.ui-v2 #panel-join > #talk-section,
+    body.ui-v2 #panel-join > #people-section,
+    body.ui-v2 #panel-join > #crews-section,
+    body.ui-v2 #panel-join > #room-list-section,
+    body.ui-v2 #panel-join > #home-or,
+    body.ui-v2 #panel-join > #new-group-section,
+    body.ui-v2 #panel-join > #front-share-btn { grid-column: 2; }
+    /* The selected list owns the height rather than the card growing and shrinking as you
+       switch tabs, which is what made the layout feel unstable. */
+    body.ui-v2 #crews-section, body.ui-v2 #room-list-section,
+    body.ui-v2 #people-section, body.ui-v2 #talk-section {
+      min-height: 320px;
+    }
+    body.ui-v2 #crews-list, body.ui-v2 #room-list, body.ui-v2 #people-list, body.ui-v2 #talk-list {
+      max-height: 46vh; overflow-y: auto; overscroll-behavior: contain;
+    }
+    /* The dock is vertical in the rail: five labelled controls, not five cramped boxes. */
+    body.ui-v2 #home-hub { flex-direction: column !important; border-radius: var(--v2-r) !important; }
+    body.ui-v2 .hub-btn {
+      flex-direction: row !important; justify-content: flex-start; gap: 11px;
+      padding: 12px 14px !important; border-radius: var(--v2-rs) !important; font-size: 14px !important;
+    }
+    body.ui-v2 .hub-btn .hub-count { position: static; margin-left: auto; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    body.ui-v2 .room-item, body.ui-v2 .trk-row { transition: none !important; }
+    /* The hover lift is gone entirely (see above), so there is no transform left to cancel.
+       A background tint is not motion and needs no reduced-motion override. */
+  }
+
+  /* ══ NOTIFICATIONS (ui-v2) ═════════════════════════════════════════════════════════════
+     Everything that appears over the top of what you were doing: the toast, the chat alert,
+     the join alert, the pin alert. Written before the skin existed and never reached by it. */
+
+  /* The toast. One raised surface, same ladder as every other panel, and the typeface the
+     rest of the app reads in. */
+  body.ui-v2 #toast {
+    background: var(--v2-e2) !important;
+    border: 1px solid var(--v2-line2) !important;
+    border-radius: 12px !important;
+    box-shadow: var(--v2-raise) !important;
+    color: var(--v2-ink, var(--text)) !important;
+    font-family: var(--v2-txt) !important;
+    font-size: 13.5px !important; font-weight: 500 !important;
+    padding: 10px 16px !important;
+  }
+
+  /* Someone spoke. MOSS, because this is a person. */
+  body.ui-v2 #chat-alert-inner {
+    background: var(--v2-e1) !important;
+    border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent) !important;
+    border-radius: 14px !important;
+    box-shadow: var(--v2-raise) !important;
+  }
+  body.ui-v2 #chat-alert-who {
+    color: var(--accent) !important;
+    font-family: var(--v2-mono) !important; font-size: 10.5px !important;
+    letter-spacing: .07em !important;
+  }
+  body.ui-v2 #chat-alert-msg { font-family: var(--v2-txt) !important; color: var(--v2-ink, var(--text)) !important; }
+  body.ui-v2 #chat-alert-open {
+    background: var(--accent) !important; color: #0C1113 !important;
+    font-family: var(--v2-txt) !important; font-weight: 800 !important;
+    border-radius: 9px !important; min-height: 32px !important;
+  }
+  body.ui-v2 #chat-alert-close { color: var(--v2-ink3) !important; }
+
+  /* Someone arrived. Also moss -- same meaning, louder, because a person turning up while
+     you are out is the one notification worth looking up for. */
+  body.ui-v2 #join-alert-inner {
+    /* Was a green gradient over GitHub green. Pine, with the moss carried only by the edge. */
+    background: var(--v2-e1) !important;
+    border: 1.5px solid color-mix(in srgb, var(--accent) 65%, transparent) !important;
+    border-radius: 16px !important;
+    box-shadow: var(--v2-raise) !important;
+  }
+  body.ui-v2 #join-alert-av {
+    background: var(--accent) !important; color: #0C1113 !important;
+    /* The glow is GONE. Nothing in this app glows -- it is the first thing the standard says
+       and it was the only remaining place still doing it. */
+    box-shadow: none !important;
+    font-family: var(--v2-txt) !important;
+  }
+  body.ui-v2 #join-alert-name { color: var(--v2-ink, var(--text)) !important; font-family: var(--v2-geo) !important; }
+  body.ui-v2 #join-alert-sub  {
+    color: var(--accent) !important;
+    font-family: var(--v2-mono) !important; font-size: 11px !important; letter-spacing: .07em !important;
+  }
+
+  /* A pin was dropped. AMBER, because this one is about a place, not a person. */
+  body.ui-v2 #pin-alert-inner {
+    background: var(--v2-e1) !important;
+    border: 1px solid color-mix(in srgb, var(--accent2) 55%, transparent) !important;
+    border-radius: 14px !important;
+    box-shadow: var(--v2-raise) !important;
+  }
+  body.ui-v2 #pin-alert-icon { color: var(--accent2) !important; }
+
+  /* Shown before install, and on the entry screen, so it has to belong to the same family. */
+  body.ui-v2 #install-banner {
+    background: var(--v2-e2) !important;
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent) !important;
+    border-radius: 12px !important;
+  }
+  body.ui-v2 #install-btn {
+    background: var(--accent) !important; color: #0C1113 !important;
+    font-family: var(--v2-txt) !important; font-weight: 800 !important;
+    border-radius: 9px !important; min-height: 32px !important;
+  }
+
+  /* The update bar already used --accent, so it only needs the elevation and the typeface --
+     and a tap target that clears 44px, which it did not. */
+  body.ui-v2 #update-banner {
+    box-shadow: var(--v2-raise) !important;
+    font-family: var(--v2-txt) !important;
+    border-radius: 999px !important;
+    min-height: 44px !important;
+    color: #0C1113 !important;
+  }
+
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg) url('/icons/splash.png') center/cover fixed no-repeat; background-blend-mode: overlay; }
+  /* TEXT SHARPNESS. The panels were translucent (`background: rgba(22,27,34,.62)`) with a
+     `backdrop-filter: blur()`. Both of those force the browser to composite the panel into
+     its own layer and render text with GRAYSCALE antialiasing instead of subpixel ClearType
+     — which on Windows reads as permanently soft, slightly-fuzzy text no matter the font.
+     Making the text-heavy panels fully opaque restores sharp subpixel rendering; visually
+     they're near-identical, since the blur was mostly hidden behind the map anyway.
+     Reported directly: "something about this font makes it look fuzzy and hard to read".
+     Deliberately NOT paired with `-webkit-font-smoothing: antialiased` — that FORCES
+     grayscale AA, which is the very thing being fixed here.
+
+     The first version of this rule only matched `[style*="backdrop-filter"]` — INLINE styles
+     — and silently missed the nine class-based panels below (topbar, drawers, chat, join
+     card, pin sheet, popups), so half the app stayed fuzzy. The universal selector is
+     deliberate: there is nowhere in this app where a backdrop blur is worth soft text. */
+  *, *::before, *::after {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  /* …and the other half of the problem: a translucent background is enough on its own to
+     drop text out of subpixel rendering. Every panel that carries body text gets an opaque
+     one. (Scrims/backdrops are intentionally NOT listed — those SHOULD stay see-through.) */
+  [style*="backdrop-filter"],
+  .join-card, #topbar, #chat-panel, #user-drawer, .pin-sheet, .panel-header,
+  #saved-pins-drawer, #tracks-drawer, #track-detail-drawer, #places-drawer,
+  .mapboxgl-popup-content {
+    background-color: #161b22 !important;
+  }
+  /* Map sits transparent over the splash background so glass panels reveal it
+     until satellite tiles paint; in production the map fills this layer. */
+  #map { background: transparent; }
+
+  /* ── Join screen ── */
+  #join-screen {
+    position: fixed; inset: 0; z-index: 900;
+    background: var(--bg) url('/icons/splash.png') center/cover no-repeat;
+    display: flex; align-items: flex-start; justify-content: center;
+    padding: calc(var(--safe-top) + 10px) 0 calc(var(--safe-bot) + 10px);
+    /* The card is capped to the viewport (see _sizePager), so the front page itself must
+       never scroll or rubber-band — any real overflow is absorbed inside the pager/list. */
+    overflow: hidden; overscroll-behavior: none;
+  }
+  .join-card {
+    width: min(420px, 92vw);
+    background: rgba(13,17,23,0.58);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    border: 1px solid color-mix(in srgb, var(--tint) 22%, transparent);
+    border-top: 2px solid color-mix(in srgb, var(--tint) 55%, transparent);
+    box-shadow: 0 8px 40px rgba(0,0,0,0.6);
+    border-radius: 16px; padding: 13px 16px 14px;
+    display: flex; flex-direction: column; gap: 9px;
+    margin: auto;
+    /* Cap to the viewport; the panel area scrolls inside if needed (vh fallback, then dvh). */
+    max-height: calc(100vh - var(--safe-top) - var(--safe-bot) - 12px);
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bot) - 12px);
+  }
+  /* One panel shown at a time (no side-by-side swipe pager) so the card height is just the
+     active panel's content — no JS measuring, no phantom empty space. The pager is the
+     scroll area: Quick-join fits (no scroll); the taller Account page scrolls inside it. */
+  #join-pager { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
+    -webkit-overflow-scrolling: touch; overscroll-behavior: contain; scrollbar-width: none; margin: 0 -2px; }
+  #join-pager::-webkit-scrollbar { display: none; }
+  body.solo-mode #chat-toggle-btn, body.solo-mode #sos-btn { display: none !important; }
+  body.voice-off .utalk-btn, body.voice-off #group-talk-btn { display: none !important; }
+  .join-panel { display: none; flex-direction: column; gap: 7px; padding: 0 2px; }
+  .join-panel.gl-on { display: flex; }
+  /* (room-list sizing lives in the single rule lower down — see #room-list below) */
+  .jtab { flex: 1; border: none; background: transparent; color: var(--muted); font-size: 13px; font-weight: 700; padding: 8px 6px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .jtab.active { background: var(--accent); color: #000; }
+  .join-logo { font-size: 11px; font-weight: 700; letter-spacing: .15em; text-transform: uppercase; color: var(--accent); }
+  .join-title { font-size: 24px; font-weight: 700; line-height: 1.2; margin-top: 2px; }
+  .join-sub { font-size: 13px; color: #aab3bf; }
+  .field-label { font-size: 13px; font-weight: 600; letter-spacing: .01em; color: #d4dbe4; margin-bottom: 7px; }
+  .join-input {
+    width: 100%; padding: 13px 14px;
+    background: var(--bg); border: 1px solid var(--border);
+    border-radius: var(--radius); color: var(--text); font-size: 16px;
+    outline: none; transition: border-color .15s; -webkit-appearance: none;
+  }
+  .join-input::placeholder { color: #7d8794; }
+  .join-input:focus { border-color: var(--accent); }
+  .join-hint { font-size: 12.5px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
+  /* Grouped sub-sections on the front page — visually separates "join an existing group"
+     from "start a new one" so the same-looking text boxes aren't all one undifferentiated
+     stack. (Not to be confused with .join-card, which is the single outer floating panel.) */
+  .join-section { border: 1px solid color-mix(in srgb, var(--tint) 30%, transparent); border-radius: 12px; padding: 11px 12px 12px; background: rgba(255,255,255,0.03); display: flex; flex-direction: column; gap: 8px; }
+  .join-section-title { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; letter-spacing: .01em; color: #d4dbe4; }
+  /* Circle switcher: a single collapsed pill by default (near-zero height cost on Quick Join —
+     see the #join-screen "must never scroll" comment above), its dropdown only taking space
+     once actually opened, and even then capped + internally scrolling past a few rows. */
+  #circle-switcher-list { max-height: 280px; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  .input-icon-wrap { position: relative; display: flex; align-items: center; }
+  .input-icon-wrap > .input-icon { position: absolute; left: 13px; color: var(--muted); pointer-events: none; }
+  .input-icon-wrap > input { padding-left: 40px !important; }
+  .btn-primary {
+    width: 100%; padding: 12px;
+    background: var(--accent); border: none; border-radius: var(--radius);
+    color: #0d1117; font-size: 15px; font-weight: 700;
+    cursor: pointer; transition: opacity .15s; -webkit-appearance: none;
+  }
+  .btn-primary:active { opacity: .82; }
+
+  #share-app-btn:active { border-color: var(--accent); color: var(--accent); opacity: .8; }
+  /* My Map: hide Mapbox's raw geolocate dot/ring — we render our own smooth marker instead. */
+  body.solo-mode .mapboxgl-user-location-dot,
+  body.solo-mode .mapboxgl-user-location-dot::before,
+  body.solo-mode .mapboxgl-user-location-accuracy-circle { display: none !important; }
+
+  /* ── Install banner (shown before install) ── */
+  #install-banner {
+    display: none;
+    background: var(--surface); border: 1px solid var(--accent);
+    border-radius: 10px; padding: 8px 12px; margin-top: -8px;
+    font-size: 12px; align-items: center; gap: 8px;
+  }
+  #install-banner.show { display: flex; }
+  #install-btn {
+    background: var(--accent); border: none; border-radius: 8px;
+    padding: 5px 12px; color: #0d1117; font-size: 11px; font-weight: 700;
+    cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  }
+
+
+  /* GPS quality — a readout, so mono and tabular; it sits with the other corner furniture. */
+  #gps-chip {
+    position: fixed; bottom: calc(8px + var(--safe-bot)); left: 30px; z-index: 150;
+    align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px;
+    background: rgba(13,17,23,.72); border: 1px solid rgba(255,255,255,.12);
+    font-family: ui-monospace, 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 700;
+    color: var(--text); cursor: pointer; -webkit-tap-highlight-color: transparent;
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  #gps-chip.show { display: flex; }
+  .gq-dot { width: 7px; height: 7px; border-radius: 50%; background: #3fb950; flex-shrink: 0; }
+  .gq-good { background: #3fb950; box-shadow: 0 0 6px rgba(63,185,80,.8); }
+  .gq-fair { background: #f0a500; box-shadow: 0 0 6px color-mix(in srgb, var(--tint) 75%, transparent); }
+  .gq-poor { background: #f85149; box-shadow: 0 0 6px rgba(248,81,73,.75); }
+  .gq-none { background: #6e7681; box-shadow: none; }
+
+  /* ── Wake lock indicator — tiny dot only ── */
+  #wakelock-indicator {
+    position: fixed; bottom: calc(8px + var(--safe-bot)); left: 8px; z-index: 150;
+    display: none; align-items: center; gap: 4px;
+    opacity: 0.45; pointer-events: none;
+  }
+  #wakelock-indicator.active { display: flex; }
+  .wl-dot { width: 5px; height: 5px; border-radius: 50%; background: #3fb950; }
+
+  /* ── Map ── */
+  #map { position: fixed; inset: 0; cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath d='M5 1l13 9-7 1-4 8z' fill='white' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E") 5 1, crosshair; }
+  .mapboxgl-popup-close-button { display: none !important; }
+
+  /* ── Floating map control buttons — bottom of screen ── */
+  #map-controls {
+    position: fixed;
+    bottom: calc(var(--safe-bot) + 12px);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 150;
+    display: flex;
+    flex-direction: row;
+    gap: 4px;
+    align-items: center;
+    background: rgba(13,17,23,0.42);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border: 1px solid color-mix(in srgb, var(--tint) 55%, transparent);
+    border-radius: 14px;
+    padding: 5px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.45);
+  }
+  /* When the voice bar is up, lift the map toolbar above it so the mic button
+     doesn't cover Layers / Locate / North. (voice.js toggles body.gv-active.) */
+  body.gv-active #map-controls { bottom: calc(var(--safe-bot) + 100px); }
+  /* Member info card: sits above the voice bar when it's up; while the card is open the
+     bottom toolbar hides so they never stack on top of each other. */
+  /* 1038: !important -- the card's own inline bottom (12px) always beat this rule, so the Talk
+     bar sat on top of the card's buttons (Jace, PC, 2026-11-19). */
+  body.gv-active #member-sheet { bottom: calc(var(--safe-bot) + 108px) !important; }
+  /* Wide screens (PC / landscape tablet): the phone-style edge-to-edge bottom sheet swallowed the
+     whole map ("I can't even see anything"). Dock it as a compact panel bottom-left instead —
+     !important because the element's base geometry is inline styles. Buttons inside are a grid
+     that reflows fine at this width. */
+  @media (min-width: 700px) {
+    #member-sheet { left: 16px !important; right: auto !important; width: 400px; max-height: 70vh; overflow-y: auto; }
+    /* With Talk open, fit between the top bar and the Talk bar; scroll inside if it runs long. */
+    body.gv-active #member-sheet { max-height: min(70vh, calc(100dvh - 300px)); }
+  }
+  /* These floating buttons are positioned with inline styles (own bottom offset each) and were
+     never included in the lift above — the voice bar landed right on top of them. Same fix:
+     push each one up by the bar's rough footprint while it's open. */
+  body.gv-active #rec-fab { bottom: calc(var(--safe-bot) + 102px) !important; }
+  body.gv-active #unread-pin-bubble { bottom: calc(var(--safe-bot) + 162px) !important; }
+  body.gv-active #radar-controls { bottom: calc(var(--safe-bot) + 164px) !important; }
+  body.gv-active #pin-move-bar { bottom: calc(var(--safe-bot) + 102px) !important; }
+  body.gv-active #offline-mode-bar { bottom: calc(var(--safe-bot, 0px) + 104px) !important; }
+  body.member-open #map-controls { display: none !important; }
+  #map-controls button {
+    width: 42px;
+    height: 42px;
+    background: transparent;
+    border: none;
+    border-radius: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    margin: 0;
+    color: var(--text);
+    -webkit-tap-highlight-color: transparent;
+    transition: background .12s, color .12s;
+  }
+  #map-controls button svg { filter: drop-shadow(0 1px 2px rgba(0,0,0,0.55)); }
+  /* Locate-button flyout (Follow Me / Show Group) */
+  .glsh { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: flex-end; justify-content: center; }
+  .glsh .glsh-bd { position: absolute; inset: 0; background: rgba(0,0,0,.45); }
+  .glsh .glsh-pan { position: relative; width: 100%; max-width: 520px; max-height: 84vh; display: flex; flex-direction: column; overflow: hidden;
+    background: #161b22; color: #f0f6fc; border-radius: 20px 20px 0 0; padding: 18px 16px calc(14px + env(safe-area-inset-bottom)); }
+  .glsh.wide .glsh-pan { max-width: 760px; }
+  .glsh.side { align-items: stretch; justify-content: flex-end; pointer-events: none; }
+  .glsh.side .glsh-bd { display: none; }
+  .glsh.side .glsh-pan { pointer-events: auto; max-width: 780px; width: 780px; max-height: none; height: 100%; border-radius: 0; border-left: 2px solid #30363d; padding: 18px 18px 14px; }
+  .glsh .glsh-filt { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .glsh .glsh-chip { min-height: 40px; padding: 0 12px; border-radius: 20px; border: 1px solid #30363d; background: #21262d; color: #f0f6fc; font-size: 14px; font-weight: 700; cursor: pointer; }
+  .glsh .glsh-chip.on { background: #f0a500; color: #1a1206; border-color: #f0a500; }
+  .glsh .glsh-tab { width: 100%; border-collapse: collapse; font-size: 15px; }
+  .glsh .glsh-tab th { position: sticky; top: 0; background: #161b22; text-align: left; font-size: 13px; color: #f0a500; padding: 6px 6px; border-bottom: 1px solid #30363d; }
+  .glsh .glsh-tab td { padding: 5px 6px; border-bottom: 1px solid #21262d; vertical-align: middle; }
+  .glsh .glsh-tab tr:hover td { background: #1c2128; }
+  .glsh .glsh-cell { min-height: 40px; font-size: 15px; }
+  .glsh .glsh-tab td:first-child { min-width: 230px; }
+  .glsh .glsh-dim { color: #c9d1d9; font-size: 14px; }
+  .glsh .glsh-t { font-size: 20px; font-weight: 800; }
+  .glsh .glsh-s { font-size: 15px; color: #c9d1d9; margin: 4px 0 12px; line-height: 1.35; }
+  .glsh .glsh-note { font-size: 14px; color: #c9d1d9; margin: 6px 0; }
+  .glsh .glsh-in { width: 100%; min-height: 52px; box-sizing: border-box; padding: 0 14px; border-radius: 12px; border: 1px solid #30363d; background: #0d1117; color: #f0f6fc; font-size: 17px; font-weight: 700; }
+  .glsh .glsh-list { overflow: auto; min-height: 0; flex: 1 1 auto; }
+  .glsh .glsh-sec { font-size: 13px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #f0a500; margin: 14px 0 6px; }
+  .glsh .glsh-tr { padding: 10px 0; border-bottom: 1px solid #21262d; }
+  .glsh .glsh-meta { font-size: 14px; color: #c9d1d9; margin: 6px 2px; }
+  .glsh .glsh-acts { display: flex; gap: 8px; }
+  .glsh .glsh-sm { min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid #30363d; background: #21262d; color: #f0f6fc; font-size: 15px; font-weight: 700; cursor: pointer; }
+  .glsh .glsh-red { color: #ff7b72; }
+  .glsh .glsh-btns { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+  .glsh .glsh-btns button { flex: 1; min-height: 56px; border-radius: 14px; font-size: 17px; font-weight: 800; border: 0; cursor: pointer; padding: 0 12px; }
+  .glsh .glsh-go { background: #f0a500; color: #1a1206; }
+  .glsh .glsh-no { background: #21262d; color: #f0f6fc; }
+  .glsh .glsh-del { background: #da3633; color: #fff; }
+  #gf-pick { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: flex-end; justify-content: center; }
+  #gf-pick .gfp-bd { position: absolute; inset: 0; background: rgba(0,0,0,.55); }
+  #gf-pick .gfp-pan { position: relative; width: 100%; max-width: 520px; max-height: 80vh; display: flex; flex-direction: column;
+    background: #161b22; color: #f0f6fc; border-radius: 20px 20px 0 0; padding: 18px 16px calc(14px + env(safe-area-inset-bottom)); }
+  #gf-pick .gfp-t { font-size: 20px; font-weight: 800; }
+  #gf-pick .gfp-s { font-size: 15px; color: #c9d1d9; margin: 4px 0 12px; line-height: 1.35; }
+  #gf-pick .gfp-list { overflow: auto; min-height: 0; flex: 1 1 auto; }
+  #gf-pick .gfp-row { display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 0 8px; border-radius: 12px; cursor: pointer; font-size: 18px; font-weight: 700; }
+  #gf-pick .gfp-row:active { background: #21262d; }
+  #gf-pick .gfp-row input { width: 26px; height: 26px; accent-color: #f0a500; flex: 0 0 auto; }
+  #gf-pick .gfp-nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #gf-pick .gfp-note { padding: 16px 8px; font-size: 16px; color: #c9d1d9; }
+  #gf-pick .gfp-btns { display: flex; gap: 10px; margin-top: 12px; }
+  #gf-pick .gfp-btns button { flex: 1; min-height: 56px; border-radius: 14px; font-size: 17px; font-weight: 800; border: 0; cursor: pointer; }
+  #gf-pick .gfp-no { background: #21262d; color: #f0f6fc; }
+  #gf-pick .gfp-go { background: #f0a500; color: #1a1206; }
+  #gf-pick .gfp-go:disabled { opacity: .5; }
+  #gf-far { position: fixed; left: 50%; top: 80px; transform: translate(-50%, -8px); z-index: 9000; width: min(92vw, 420px);
+    background: #161b22; color: #f0f6fc; border: 1px solid #f0a500; border-radius: 14px; padding: 12px 14px;
+    box-shadow: 0 6px 14px rgba(0,0,0,.5); opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; }
+  #gf-far.show { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+  #gf-far .gff-t { font-size: 16px; font-weight: 700; line-height: 1.35; }
+  #gf-far .gff-b { display: flex; gap: 8px; margin-top: 10px; }
+  #gf-far button { min-height: 48px; border: 0; border-radius: 11px; font-size: 16px; font-weight: 800; cursor: pointer; }
+  #gf-far .gff-go { flex: 1; background: #f0a500; color: #1a1206; }
+  #gf-far .gff-x { flex: 0 0 76px; background: #21262d; color: #f0f6fc; }
+  #map-controls #locate-menu .locate-opt.on { border-color: #f0a500; color: #f0a500; }
+  #map-controls #locate-menu .locate-opt.stop { color: #ff7b72; }
+  #locate-menu { position: absolute; bottom: calc(100% + 12px); left: 50%; transform: translateX(-50%); flex-direction: column; gap: 8px; align-items: stretch; }
+  #map-controls #locate-menu .locate-opt {
+    width: auto; height: auto; white-space: nowrap;
+    display: flex; align-items: center; gap: 8px;
+    background: rgba(13,17,23,0.95); border: 1px solid color-mix(in srgb, var(--tint) 60%, transparent);
+    border-radius: 11px; padding: 10px 14px; font-size: 13px; font-weight: 700; color: var(--text);
+    box-shadow: 0 4px 16px rgba(0,0,0,0.55);
+  }
+  #map-controls #locate-menu .locate-opt:active { background: var(--accent); color: #0d1117; }
+  /* North-button flyout (North Up / Heading Up) — same look as the locate flyout */
+  #north-menu { position: absolute; bottom: calc(100% + 12px); left: 50%; transform: translateX(-50%); flex-direction: column; gap: 8px; align-items: stretch; }
+  #map-controls #north-menu .north-opt {
+    width: auto; height: auto; white-space: nowrap;
+    display: flex; align-items: center; gap: 8px;
+    background: rgba(13,17,23,0.95); border: 1px solid color-mix(in srgb, var(--tint) 60%, transparent);
+    border-radius: 11px; padding: 10px 14px; font-size: 13px; font-weight: 700; color: var(--text);
+    box-shadow: 0 4px 16px rgba(0,0,0,0.55);
+  }
+  #map-controls #north-menu .north-opt:active { background: var(--accent); color: #0d1117; }
+
+  #map-controls button:active { background: var(--accent); color: #0d1117; }
+  /* The locate + north buttons open a chooser, so their press shouldn't flash gold (that
+     reads as "activated"). Use a neutral press; gold is reserved for the active mode. */
+  #map-controls #locate-me:active, #map-controls #north-up-btn:active { background: rgba(255,255,255,0.10); color: var(--text); }
+  /* The compass needle rotates to point at TRUE north — so when the map isn't north-up, it
+     visibly swings off vertical. When off-north the button gets a gold ring + soft pulse so the
+     "you're rotated, tap to straighten" cue is unmissable. */
+  #north-up-btn svg { transition: transform .12s linear; transform-origin: 50% 50%; }
+  #map-controls #north-up-btn.north-off { box-shadow: 0 0 0 2px var(--accent), 0 0 12px color-mix(in srgb, var(--tint) 55%, transparent); animation: northPulse 1.8s ease-in-out infinite; }
+  /* Mouse-only highlights. A touch browser leaves :hover stuck on whatever was tapped last
+     until something else is tapped, so on a phone these turn into a permanent pale box on the
+     two buttons you happened to use -- reported as "why do some of the bottom buttons not
+     have their own outline". :active still gives the press feedback on touch; this is purely
+     the pointer affordance, so it belongs behind a pointer capability query. */
+  @media (hover: hover) and (pointer: fine) {
+    #share-app-btn:hover { border-color: var(--accent); color: var(--accent); }
+    #map-controls button:hover { background: color-mix(in srgb, var(--tint) 16%, transparent); }
+    #room-switch-btn:hover { background: color-mix(in srgb, var(--tint) 28%, transparent) !important; }
+    .icon-btn:hover { background: color-mix(in srgb, var(--tint) 10%, transparent); }
+    .seg-btn:hover { color: var(--text); }
+    .seg-btn.active:hover { color: #0d1117; }
+    .btn-ghost:hover { border-color: var(--accent); background: color-mix(in srgb, var(--tint) 8%, transparent); }
+  }
+
+  @keyframes northPulse { 0%,100% { box-shadow: 0 0 0 2px var(--accent), 0 0 8px color-mix(in srgb, var(--tint) 35%, transparent); } 50% { box-shadow: 0 0 0 2px var(--accent), 0 0 15px color-mix(in srgb, var(--tint) 70%, transparent); } }
+  /* Hide zoom buttons on mobile */
+  @media (max-width: 768px) {
+    #zoom-in-btn, #zoom-out-btn { display: none !important; }
+  }
+
+  /* ── Top bar ── */
+  #topbar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+    padding-top: calc(var(--safe-top) + 8px);
+    padding-left: max(10px, env(safe-area-inset-left, 10px));
+    padding-right: max(10px, env(safe-area-inset-right, 10px));
+    padding-bottom: 8px; gap: 6px;
+    background: rgba(13,17,23,.42);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid color-mix(in srgb, var(--tint) 45%, transparent);
+    display: flex; flex-direction: column; align-items: stretch;
+  }
+  .topbar-row1 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .topbar-row2 {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 4px; margin-top: 6px; padding: 5px;
+    background: rgba(13,17,23,0.30);
+    border: 1px solid color-mix(in srgb, var(--tint) 45%, transparent);
+    border-radius: 12px; flex-wrap: nowrap;
+  }
+  /* On desktop show all buttons without scrolling */
+  @media (min-width: 600px) {
+    .topbar-row2 { overflow-x: visible; flex-wrap: wrap; justify-content: flex-start; }
+  }
+  /* Lock to portrait — hide landscape oddities */
+  @media (orientation: landscape) {
+    /* padding LONGHAND, not the `padding: 6px 12px` shorthand this used to be: the shorthand
+       silently discarded the base rule's safe-top padding, and .topbar-row2's base
+       margin-top: 6px — meaningless inside a centered ROW layout — offset the band's box so
+       its top border sat at the viewport edge and was clipped. A wide PC window matches
+       (orientation: landscape), so this was every desktop user, not a phone edge case. */
+    #topbar {
+      flex-direction: row; align-items: center;
+      padding-top: calc(var(--safe-top) + 6px);
+      padding-bottom: 6px;
+      padding-left: 12px; padding-right: 12px;
+    }
+    .topbar-row1 { flex: 0 0 auto; border-bottom: none; padding-right: 8px; border-right: 1px solid var(--border); }
+    /* border-top was `none` here, which is why the gold band around the icons rendered with
+       only THREE sides on every desktop window (a wide PC window matches this landscape
+       query) — it read as a clipped/unfinished band rather than a deliberate one. The
+       earlier pass fixed the band being pushed off the top edge; it left the border itself
+       switched off. Restored so the band is a complete rounded rectangle. */
+    .topbar-row2 { flex: 1; margin-top: 0; padding-top: 5px; padding-left: 8px; }
+  }
+  /* On a wide monitor `.icon-btn { flex: 1 }` grew every button to ~190px, so seven icons
+     sprawled across the whole band with big dead gaps between them. Cap the width and let
+     them sit evenly instead — the band stays full-width, the controls stay finger-sized. */
+  @media (min-width: 900px) {
+    .topbar-row2 { justify-content: space-evenly; }
+    .icon-btn { flex: 0 1 auto; min-width: 56px; max-width: 88px; }
+    /* Room for a word next to the icon on a monitor — a bare map glyph doesn't say
+       "switch room", and this button sat unnoticed between the room chip and EXIT. */
+    #room-switch-btn .rs-label { display: inline; }
+  }
+  /* Switching rooms is one of the most-used controls in the bar, but it was drawn
+     background:none with a grey border — invisible beside a bright red EXIT. Give it the
+     accent treatment so it reads as an action instead of a divider. */
+  #room-switch-btn .rs-label { display: none; font-size: 12px; font-weight: 700; letter-spacing: .02em; margin-left: 6px; }
+
+  /* Home hub tiles. Square-ish, thumb-sized, three across on a phone. */
+  /* Six tracks, not three: the first row's buttons span 2 each (3 across) and the second
+     row's span 3 each (2 across, full width). Five buttons in a 3-column grid left a dangling
+     empty cell, which reads as a button that failed to load rather than a deliberate layout. */
+  #home-hub { grid-template-columns: repeat(6, 1fr) !important; }
+  .hub-btn { grid-column: span 2; }
+  #home-hub .hub-btn:nth-child(4), #home-hub .hub-btn:nth-child(5) { grid-column: span 3; }
+  .hub-btn {
+    position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 5px; padding: 13px 6px; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 12px; color: var(--text); font-size: 12px; font-weight: 700;
+    cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background .15s, border-color .15s;
+  }
+  .hub-btn .licon { width: 21px; height: 21px; color: var(--accent); }
+  .hub-btn.active { background: color-mix(in srgb, var(--tint) 14%, transparent); border-color: var(--accent); color: var(--accent); }
+  .hub-btn:active { background: color-mix(in srgb, var(--tint) 20%, transparent); }
+  .hub-badge {
+    position: absolute; top: 6px; right: 8px; min-width: 17px; height: 17px; padding: 0 4px;
+    border-radius: 9px; background: var(--accent); color: #0d1117; font-size: 10px; font-weight: 800;
+    display: flex; align-items: center; justify-content: center;
+  }
+  /* Superseded by the Crews hub button. A rule, not an inline style: other code sets
+     .style.display on this element, which wipes an inline hide. */
+  /* The home hub is a status gauge, nothing more. It used to also list every Crew and carry
+     its own "Everyone on one map" / "New Crew" buttons, which put Crews ABOVE the tab bar
+     while Rooms sat BELOW it -- two lists of groups in two places in two shapes. Both of
+     those buttons already exist inside #crews-section, and #crews-list draws the same
+     .room-item card the Rooms list uses, so hiding these loses nothing. */
+  #ha-rows, #ha-actions { display: none !important; }
+  /* 1099: everything is a crew. The room list, "Join a group" and "Start a new group" are gone;
+     they stay in the page only because handleJoin still reads #inp-group. */
+  #room-list-section, #home-or, #new-group-section { display: none !important; }
+  .crew-act-btn {
+    flex: 1; padding: 11px; border-radius: 10px; cursor: pointer;
+    background: color-mix(in srgb, var(--tint) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--tint) 45%, transparent);
+    color: var(--accent); font-size: 13px; font-weight: 800;
+    display: flex; align-items: center; justify-content: center; gap: 7px;
+  }
+  #circle-switcher { display: none !important; }
+  .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .app-name { font-size: 12px; font-weight: 700; color: var(--accent); letter-spacing: .1em; text-transform: uppercase; flex-shrink: 0; text-shadow: 0 1px 3px rgba(0,0,0,0.9); }
+  .group-chip {
+    background: rgba(13,17,23,0.30); border: 1px solid color-mix(in srgb, var(--tint) 55%, transparent);
+    border-radius: 20px; padding: 4px 11px;
+    font-size: 12px; color: var(--text); font-weight: 600;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    max-width: min(46vw, 190px); display: flex; align-items: center; gap: 6px;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.8);
+  }
+  /* Let a long room name truncate with “…” inside the flex chip instead of pushing
+     the chevron out. The label shrinks; dot + chevron stay put. Tap the chip for full name. */
+  #group-name-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-chip > .online-dot, .group-chip > span:last-child { flex-shrink: 0; }
+  .online-dot { width: 7px; height: 7px; border-radius: 50%; background: #3fb950; flex-shrink: 0; animation: pulse 2s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+  .topbar-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .icon-btn {
+    background: transparent; border: none;
+    border-radius: 8px; flex: 1; min-width: 0; height: 40px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; position: relative; color: var(--text);
+    -webkit-tap-highlight-color: transparent;
+    transition: background .12s, color .12s;
+  }
+  .icon-btn .licon { width: 21px; height: 21px; }
+  /* Footprints + pin draw less ink inside their viewBox, so render them a touch
+     larger to match the visual weight of the other top-bar icons. */
+  #breadcrumb-btn .licon, #pin-hub-btn .licon { width: 24px; height: 24px; }
+
+  .icon-btn:active, .icon-btn.active { background: var(--accent); color: #0d1117; }
+  .badge {
+    position: absolute; top: -5px; right: -5px;
+    background: var(--danger); border-radius: 10px;
+    min-width: 17px; height: 17px; padding: 0 4px;
+    font-size: 10px; font-weight: 700; color: #fff;
+    display: none; align-items: center; justify-content: center;
+  }
+  .badge.pulse { animation: badge-pop 0.4s ease; }
+  @keyframes badge-pop { 0%{transform:scale(0.5)} 60%{transform:scale(1.3)} 100%{transform:scale(1)} }
+
+  /* ── Pin mode bar ── */
+  #pin-mode-bar {
+    position: fixed; top: calc(var(--topbar-h) + var(--safe-top) + 4px); left: 50%; transform: translateX(-50%);
+    z-index: 400;
+    background: var(--accent); border-radius: 20px;
+    padding: 8px 18px; font-size: 13px; font-weight: 700; color: #0d1117;
+    display: none; align-items: center; gap: 10px;
+    box-shadow: 0 4px 20px color-mix(in srgb, var(--tint) 45%, transparent); white-space: nowrap;
+  }
+  #pin-mode-bar.active { display: flex; }
+  /* Same chip, same place, same rules as the pin-mode bar above. */
+  #pending-pin-bar {
+    position: fixed; top: calc(var(--topbar-h) + var(--safe-top) + 4px); left: 50%; transform: translateX(-50%);
+    z-index: 401;
+    background: var(--accent); border-radius: 20px;
+    padding: 8px 18px; font-size: 13px; font-weight: 700; color: #0d1117;
+    display: none; align-items: center; gap: 10px;
+    box-shadow: 0 4px 20px color-mix(in srgb, var(--tint) 45%, transparent); white-space: nowrap;
+  }
+  #pending-pin-bar.active { display: flex; }
+  /* Four actions plus the icon is close to a narrow phone's width, and the bar is nowrap --
+     tighten it rather than let Cancel run off the edge. */
+  @media (max-width: 420px) {
+    #pending-pin-bar { padding: 7px 10px; gap: 6px; font-size: 12px; }
+    #pending-pin-bar .pin-mode-act, #pending-pin-bar .cancel-mode { padding: 5px 8px; font-size: 11px; }
+    #pending-pin-bar > svg { display: none; }
+  }
+  /* The whole bar cancels, not just the small chip on the end of it: someone trying to get out
+     of this mode aims at the thing telling them they are in it. */
+  #pin-mode-bar { cursor: pointer; }
+
+  .pin-mode-act {
+    background: rgba(0,0,0,.22); border: none; border-radius: 12px;
+    padding: 5px 11px; color: #fff; cursor: pointer; font-size: 12px; font-weight: 800;
+  }
+  .cancel-mode {
+    background: rgba(0,0,0,.2); border: none; border-radius: 12px;
+    padding: 4px 12px; color: #fff; cursor: pointer; font-size: 12px;
+  }
+  #place-mode-bar {
+    position: fixed; top: calc(var(--topbar-h) + var(--safe-top) + 4px); left: 50%; transform: translateX(-50%);
+    z-index: 400;
+    background: #00b0ff; border-radius: 20px;
+    padding: 8px 18px; font-size: 13px; font-weight: 700; color: #0d1117;
+    display: none; align-items: center; gap: 10px;
+    box-shadow: 0 4px 20px rgba(0,176,255,.45); white-space: nowrap;
+  }
+  #place-mode-bar.active { display: flex; }
+  #measure-bar {
+    position: fixed; top: calc(var(--topbar-h) + var(--safe-top) + 4px); left: 50%; transform: translateX(-50%);
+    z-index: 400;
+    background: #2980b9; border-radius: 20px;
+    padding: 8px 16px; font-size: 13px; font-weight: 700; color: #fff;
+    display: none; align-items: center; gap: 10px;
+    box-shadow: 0 4px 20px rgba(41,128,185,.5); white-space: nowrap;
+  }
+  #measure-bar.active { display: flex; flex-wrap: wrap; gap: 6px; }
+  #measure-mode-picker.active { display: flex !important; }
+  #measure-result { font-weight: 400; font-size: 12px; opacity: .9; }
+
+  /* ── Chat panel ── */
+  #chat-panel {
+    position: fixed; bottom: 0; left: 0; right: 0; z-index: 200;
+    height: calc(var(--chat-h) + var(--safe-bot));
+    background: rgba(13,17,23,0.55);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-top: 1px solid color-mix(in srgb, var(--tint) 45%, transparent);
+    box-shadow: 0 -6px 24px rgba(0,0,0,0.5);
+    display: flex; flex-direction: column;
+    transform: translateY(110%);   /* fully off-screen when closed — avoids a faint blurred edge line */
+    transition: transform .25s cubic-bezier(.4,0,.2,1);
+  }
+  #chat-panel.open { transform: translateY(0); }
+
+  /* ── Pin feed cards (rendered inside the "This Room" tab of the unified Pins drawer) ── */
+  #pin-feed-items {
+    flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    padding: 6px 10px 10px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .pin-feed-card {
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;   /* 1059: hold = select the pin, not its text */
+    display: flex; align-items: center; gap: 12px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+    transition: border-color .15s;
+  }
+  .pin-feed-card:active { border-color: var(--accent); }
+  .pin-feed-card.is-new { border-color: var(--accent); }
+  .pin-feed-dot {
+    width: 40px; height: 40px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 800; color: #fff;
+    flex-shrink: 0; letter-spacing: -.5px;
+  }
+  .pin-feed-body { flex: 1; min-width: 0; }
+  .pin-feed-cat { font-size: 14px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; margin-bottom: 3px; }
+  .pin-feed-label { font-size: 16px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 3px; }
+  .pin-feed-meta { font-size: 11px; color: var(--muted); }
+  .pin-feed-dist { font-size: 12px; font-weight: 700; color: var(--accent); }
+  .pin-feed-arrow { font-size: 20px; color: var(--muted); flex-shrink: 0; }
+  /* 1055/1056: shared pins -- a plain map viewer for people outside the room, and the pin card. */
+  #sp-viewer { position: fixed; inset: 0; z-index: 2147483100; background: #0f1418; font-family: system-ui, sans-serif; }
+  #spv-map { position: absolute; inset: 0; }
+  #sp-viewer .spv-banner { position: absolute; left: 10px; right: 10px; top: calc(env(safe-area-inset-top,0px) + 10px); z-index: 3;
+                           display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 14px; border-radius: 16px;
+                           background: rgba(15,20,24,.94); color: #fff; border: 1px solid rgba(255,255,255,.16); box-shadow: 0 4px 14px rgba(0,0,0,.4); }
+  #sp-viewer .spv-btxt { flex: 1; min-width: 0; }
+  #sp-viewer .spv-btxt b { display: block; font-size: 16px; line-height: 1.25; }
+  #sp-viewer .spv-btxt small { display: block; font-size: 14px; color: rgba(255,255,255,.78); margin-top: 2px; }
+  #sp-viewer .spv-get { flex: 0 0 auto; height: 44px; padding: 0 14px; border-radius: 12px; background: #A8D66A; color: #0C1113; font-weight: 800; font-size: 15px;
+                        display: flex; align-items: center; text-decoration: none; }
+  #sp-viewer .spv-bx { flex: 0 0 auto; width: 44px; height: 44px; border-radius: 50%; border: none; background: rgba(255,255,255,.1); color: #fff; font-size: 18px; cursor: pointer; }
+  #sp-viewer .spv-chip { position: absolute; left: 10px; top: calc(env(safe-area-inset-top,0px) + 10px); z-index: 3; height: 40px; padding: 0 12px 0 5px;
+                         display: flex; align-items: center; gap: 8px; border-radius: 20px; background: rgba(15,20,24,.9); color: #fff;
+                         border: 1px solid rgba(255,255,255,.2); font: 700 14px system-ui, sans-serif; text-decoration: none; box-shadow: 0 3px 10px rgba(0,0,0,.35); }
+  #sp-viewer .spv-chip img { width: 30px; height: 30px; border-radius: 8px; }
+  #sp-viewer .spv-close { position: absolute; right: 12px; bottom: calc(env(safe-area-inset-bottom,0px) + 14px); z-index: 2; height: 48px; padding: 0 20px;
+                          border-radius: 24px; border: 1px solid rgba(255,255,255,.25); background: rgba(15,20,24,.92); color: #fff; font-size: 16px; font-weight: 700; cursor: pointer; }
+  .spv-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2147483101; transform: translateY(110%); transition: transform .22s cubic-bezier(.2,.8,.2,1);
+               background: #141b1e; color: #fff; border-radius: 20px 20px 0 0; border-top: 1px solid rgba(255,255,255,.16);
+               padding: 16px 16px calc(env(safe-area-inset-bottom,0px) + 16px); font-family: system-ui, sans-serif; box-shadow: 0 -8px 24px rgba(0,0,0,.45); }
+  .spv-sheet.on { transform: none; }
+  .spv-sheet .spv-head { display: flex; align-items: center; gap: 14px; }
+  .spv-sheet .spv-kind { font-size: 14px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
+  .spv-sheet .spv-title { font-size: 22px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .spv-sheet .spv-sub { font-size: 15px; color: rgba(255,255,255,.8); margin-top: 2px; }
+  .spv-sheet .spv-go { display: block; width: 100%; height: 56px; margin-top: 14px; border: none; border-radius: 14px; background: #A8D66A; color: #0C1113; font-size: 18px; font-weight: 800; cursor: pointer; }
+  .spv-sheet .spv-row { display: flex; gap: 10px; margin-top: 10px; }
+  .spv-sheet .spv-b { flex: 1; height: 52px; border-radius: 14px; border: 1px solid rgba(255,255,255,.22); background: #1d262a; color: #fff; font-size: 16px; font-weight: 700;
+                      display: flex; align-items: center; justify-content: center; text-align: center; padding: 0 8px; text-decoration: none; cursor: pointer; }
+  #sp-viewer button:active, .spv-sheet button:active, .spv-sheet a:active, #sp-viewer a:active { transform: scale(.97); filter: brightness(.85); }
+  .sp-mk { background: none; border: none; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer; filter: drop-shadow(0 2px 3px rgba(0,0,0,.6)); }
+  .sp-mk span { background: rgba(12,17,19,.9); color: #fff; font: 700 13px system-ui, sans-serif; padding: 3px 8px; border-radius: 8px; max-width: 160px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* 1058: the read-only family map for an invite opened in a phone browser. */
+  .fv { position: fixed; inset: 0; z-index: 2147483100; background: #0f1418; font-family: system-ui, sans-serif; }
+  #fv-map { position: absolute; inset: 0; }
+  .fv .fv-banner { position: absolute; left: 10px; right: 10px; top: calc(env(safe-area-inset-top,0px) + 10px); z-index: 3; display: flex; align-items: center; gap: 10px;
+                   padding: 10px 10px 10px 14px; border-radius: 16px; background: rgba(15,20,24,.94); color: #fff; border: 1px solid rgba(255,255,255,.16); box-shadow: 0 4px 14px rgba(0,0,0,.4); }
+  .fv .fv-btxt { flex: 1; min-width: 0; }
+  .fv .fv-btxt b { display: block; font-size: 17px; }
+  .fv .fv-btxt small { display: block; font-size: 14px; line-height: 1.3; color: rgba(255,255,255,.8); margin-top: 2px; }
+  .fv .fv-get { flex: 0 0 auto; height: 44px; padding: 0 14px; border-radius: 12px; background: #A8D66A; color: #0C1113; font-weight: 800; font-size: 15px; display: flex; align-items: center; text-decoration: none; }
+  .fv .fv-bx { flex: 0 0 auto; width: 44px; height: 44px; border-radius: 50%; border: none; background: rgba(255,255,255,.1); color: #fff; font-size: 18px; cursor: pointer; }
+  .fv .fv-chip { position: absolute; left: 10px; top: calc(env(safe-area-inset-top,0px) + 10px); z-index: 3; height: 40px; padding: 0 12px 0 5px; display: flex; align-items: center; gap: 8px;
+                 border-radius: 20px; background: rgba(15,20,24,.9); color: #fff; border: 1px solid rgba(255,255,255,.2); font: 700 14px system-ui, sans-serif; text-decoration: none; }
+  .fv .fv-chip img { width: 30px; height: 30px; border-radius: 8px; }
+  .fv .fv-status { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 2; max-width: 80%; text-align: center; padding: 12px 16px; border-radius: 14px;
+                   background: rgba(15,20,24,.92); color: #fff; font-size: 16px; font-weight: 700; }
+  .fv .fv-fit { position: absolute; right: 12px; bottom: calc(env(safe-area-inset-bottom,0px) + 14px); z-index: 2; height: 52px; padding: 0 20px; border-radius: 26px;
+                border: 1px solid rgba(255,255,255,.25); background: rgba(15,20,24,.92); color: #fff; font-size: 16px; font-weight: 700; cursor: pointer; }
+  .fv-mk { background: none; border: none; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; filter: drop-shadow(0 2px 3px rgba(0,0,0,.6)); }
+  .fv-mk i { width: 48px; height: 48px; border-radius: 50%; border: 3px solid #fff; color: #fff; font: 800 17px system-ui, sans-serif; font-style: normal;
+             display: flex; align-items: center; justify-content: center; opacity: .8; }
+  .fv-mk i.live { opacity: 1; border-color: #A8D66A; }
+  .fv-mk span { background: rgba(12,17,19,.9); color: #fff; font: 700 13px system-ui, sans-serif; padding: 2px 8px; border-radius: 8px; }
+  .fv-av { width: 52px; height: 52px; border-radius: 50%; flex: 0 0 auto; color: #fff; font: 800 19px system-ui, sans-serif; display: flex; align-items: center; justify-content: center; }
+  /* 1061: ring that pulses around a shared or notified pin so it is easy to find. */
+  .gl-pin-hl { width: 64px; height: 64px; pointer-events: none; }   /* no position here: the map places it absolutely */
+  .gl-pin-hl i { position: absolute; inset: 0; border-radius: 50%; border: 4px solid #FFD54A; box-shadow: 0 0 0 2px #0B0F11; animation: glPinHl 1.6s ease-out infinite; }
+  .gl-pin-hl i + i { animation-delay: .8s; }
+  @keyframes glPinHl { 0% { transform: scale(.55); opacity: 1; } 100% { transform: scale(1.7); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .gl-pin-hl i { animation: none; transform: scale(1.1); } .gl-pin-hl i + i { display: none; } }
+  /* 1050: star and share are real 48 px targets (the old star was ~28 px, the arrow did nothing). */
+  .pf-btn { flex: 0 0 auto; width: 48px; height: 48px; margin: -6px -4px; border-radius: 12px; background: none; border: none;
+            color: rgba(255,255,255,.75); display: flex; align-items: center; justify-content: center; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .pf-btn:active { background: rgba(255,255,255,.12); transform: scale(.94); }
+  .pf-btn .licon { width: 24px; height: 24px; }
+  .pf-check { flex: 0 0 auto; width: 30px; height: 30px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,.55);
+              display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 900; color: #1a1200; }
+  .pf-check.on { background: var(--accent); border-color: var(--accent); }
+  .pin-feed-card.picked { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+  #pf-sharebar { display: none; gap: 10px; padding: 10px 12px calc(env(safe-area-inset-bottom,0px) + 10px); border-top: 1px solid var(--border); flex-shrink: 0; }
+  #pf-sharebar.on { display: flex; flex-wrap: wrap; }
+  /* 1053: a count line over Cancel / Save / Delete / Share. */
+  #pf-sel-count { flex: 1 0 100%; font-size: 14px; font-weight: 700; color: var(--text); padding: 0 2px 2px; }
+  #pf-sharebar .pf-act { flex: 1; padding: 0 10px; background: none; color: var(--text); border: 1px solid var(--border); }
+  #pf-sharebar .pf-act:disabled { opacity: .45; }
+  #pf-sharebar .pf-danger { color: #ff6b5e; border-color: rgba(255,107,94,.55); }
+  #pf-sharebar button:active:not(:disabled) { transform: scale(.96); filter: brightness(.85); }
+  /* 1100: the Notify button on People/Talk gave no sign it was pressed. */
+  .gl-notify { flex-shrink:0; display:flex; align-items:center; gap:6px; background:transparent; border:1px solid var(--border); border-radius:10px; color:var(--text); font-size:13px; font-weight:700; padding:9px 14px; cursor:pointer; transition: transform .12s, filter .12s, background .2s, border-color .2s, color .2s; }
+  .gl-notify:active:not(:disabled) { transform: scale(.94); filter: brightness(.8); background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .gl-notify:disabled { cursor: default; }
+  .gl-notify.is-sending { border-color: var(--accent); color: var(--accent); }
+  .gl-notify.is-sent { background: rgba(63,185,80,.16); border-color: #3fb950; color: #3fb950; }
+  .gl-notify.is-bad { background: rgba(255,107,94,.12); border-color: #ff6b5e; color: #ff6b5e; }
+  .gl-notify .gl-spin { width:14px; height:14px; border-radius:50%; border:2px solid currentColor; border-right-color:transparent; animation: glspin .7s linear infinite; }
+  @keyframes glspin { to { transform: rotate(360deg); } }
+  #pf-sharebar button { height: 52px; border-radius: 12px; font-size: 16px; font-weight: 800; cursor: pointer; }
+  #pf-share-go { flex: 1; background: var(--accent); color: #1a1200; border: none; }
+  #pf-share-go:disabled { opacity: .45; }
+  #pf-share-cancel { padding: 0 18px; background: none; color: var(--text); border: 1px solid var(--border); }
+  .pin-feed-empty { padding: 30px 20px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.6; }
+  .chat-header {
+    padding: 10px 14px 8px;
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--border); flex-shrink: 0;
+  }
+  .chat-title { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .close-chat { background: none; border: none; color: var(--muted); font-size: 20px; cursor: pointer; line-height: 1; padding: 0 2px; }
+  #chat-messages {
+    flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    padding: 8px 12px; display: flex; flex-direction: column; gap: 5px;
+    scroll-behavior: smooth;
+  }
+  .msg {
+    max-width: 82%; padding: 7px 11px;
+    border-radius: 12px; font-size: 13px; line-height: 1.45; word-break: break-word;
+  }
+  .msg.mine { align-self: flex-end; background: var(--accent); color: #0d1117; border-bottom-right-radius: 3px; }
+  .msg.theirs { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 3px; }
+  .msg .sender { font-size: 10px; font-weight: 700; margin-bottom: 2px; opacity: .65; }
+  .msg.pin-msg { border-left: 3px solid var(--accent); }
+  .chat-input-row {
+    padding: 7px 10px;
+    padding-bottom: calc(10px + var(--safe-bot));
+    display: flex; gap: 8px; flex-shrink: 0;
+  }
+  #chat-input {
+    flex: 1; padding: 10px 13px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 20px; color: var(--text); font-size: 14px;
+    outline: none; -webkit-appearance: none;
+  }
+  #chat-input:focus { border-color: var(--accent); }
+  #chat-send {
+    background: var(--accent); border: none; border-radius: 20px;
+    padding: 10px 16px; color: #0d1117; font-size: 13px; font-weight: 700; cursor: pointer;
+  }
+
+  /* ── Pin list drawer: removed (dead, never shown) — Pin Feed + Saved Pins merged into
+     the unified "Pins" drawer (#saved-pins-drawer). .drawer-header/.close-drawer below are
+     legacy/unused (kept as-is; not part of this consolidation). ── */
+  .drawer-header {
+    display: flex; align-items: center; gap: 8px;
+    padding: 12px 14px 10px; border-bottom: 1px solid var(--border); flex-shrink: 0;
+  }
+  .drawer-header .drawer-title { font-size: 13px; font-weight: 700; flex: 1; }
+  .close-drawer { background: none; border: none; color: var(--muted); font-size: 18px; cursor: pointer; }
+
+  /* ── User drawer ── */
+  #user-drawer {
+    position: fixed; top: calc(var(--topbar-h) + var(--safe-top)); right: 0; bottom: 0; z-index: 300;
+    width: 210px;
+    background: rgba(13,17,23,0.55);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-left: 1px solid color-mix(in srgb, var(--tint) 45%, transparent);
+    box-shadow: -6px 0 24px rgba(0,0,0,0.5);
+    transform: translateX(100%);
+    transition: transform .22s ease;
+    padding: 14px 12px; display: flex; flex-direction: column; gap: 10px;
+    overflow-y: auto; -webkit-overflow-scrolling: touch;
+  }
+  #user-drawer.open { transform: translateX(0); }
+  /* Slide-out panels become BOTTOM SHEETS (~half screen) so the map stays
+     visible — much roomier than the old narrow side drawers, on phone & PC.
+     Full width on phones; a centered wide sheet on big screens. */
+  #user-drawer, #saved-pins-drawer, #tracks-drawer, #track-detail-drawer, #places-drawer {
+    top: auto !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
+    width: auto !important; height: 56vh !important; max-height: 56vh !important;
+    transform: translateY(110%) !important;   /* fully off-screen when closed — no faint edge line */
+    border: none !important; border-top: 2px solid color-mix(in srgb, var(--tint) 50%, transparent) !important;
+    border-radius: 18px 18px 0 0 !important; box-shadow: 0 -8px 30px rgba(0,0,0,0.55) !important;
+  }
+  #user-drawer.open, #saved-pins-drawer.open, #tracks-drawer.open, #track-detail-drawer.open, #places-drawer.open {
+    transform: translateY(0) !important;
+  }
+  /* The People sheet used to scroll as ONE element with a position:sticky header. Inside a
+     scroller that has its own top padding, the sticky bar does not pin flush to the top — so
+     the tab row and the Channel/Choose buttons slid up INTO and ABOVE the "People" title and
+     were sliced in half (reported 2026-08-27). Every other drawer avoids this by scrolling a
+     CHILD instead, which is what the .panel-header comment already assumes. Do the same here:
+     the sheet itself stops scrolling, the header stays put, and #user-drawer-body scrolls. */
+  #user-drawer { padding: 0 !important; overflow: hidden !important; gap: 0 !important; }
+
+  /* Pins and Trails are LISTS you pick from -- half a screen is not enough to compare items in,
+     and choosing what to share means seeing several at once. Give them most of the screen. */
+  #saved-pins-drawer, #tracks-drawer, #places-drawer {
+    height: 86vh !important; max-height: 86vh !important;
+  }
+  /* min-height:0 is what actually lets a flex child scroll: without it the list refuses to
+     shrink below its content, overflows the parent that clips it, and only a strip is usable. */
+  #saved-pins-list, #pin-feed-items, #tracks-list, #places-list {
+    flex: 1 1 auto !important; min-height: 0 !important;
+    overflow-y: auto !important; -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+  /* The tab panels are the scroll containers' parents; they need the same treatment or the
+     min-height:0 above has nothing to shrink within. */
+  #pins-tab-room, #pins-tab-saved { min-height: 0 !important; }
+  #user-drawer-body {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain; padding: 10px 0 14px;
+  }
+  @media (min-width: 769px) {
+    #user-drawer, #saved-pins-drawer, #tracks-drawer, #track-detail-drawer, #places-drawer {
+      left: 50% !important; right: auto !important; width: min(640px, 94vw) !important;
+      transform: translateX(-50%) translateY(110%) !important;
+    }
+    #user-drawer.open, #saved-pins-drawer.open, #tracks-drawer.open, #track-detail-drawer.open, #places-drawer.open {
+      transform: translateX(-50%) translateY(0) !important;
+    }
+  }
+  .drawer-title { font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); flex-shrink: 0; }
+  .user-item {
+    display: flex; align-items: center; gap: 9px;
+    padding: 8px 10px; border-radius: 8px;
+    background: var(--bg); border: 1px solid var(--border);
+    cursor: pointer;
+  }
+  .user-item:active { border-color: var(--accent); }
+  /* Per-row action buttons (Talk / friend / owner) — real tap targets, not tiny
+     glyphs. Talk gets a gold pill so it's obviously the voice control. */
+  .utalk-btn, .ufriend-btn, .uowner-btn {
+    font-size: 22px !important; min-width: 40px; height: 40px; padding: 0 8px !important;
+    display: inline-flex !important; align-items: center; justify-content: center;
+    border-radius: 9px; line-height: 1 !important;
+  }
+  .utalk-btn { color: var(--accent) !important; background: color-mix(in srgb, var(--tint) 15%, transparent) !important; }
+  .uowner-btn { color: var(--text) !important; }
+  .utalk-btn:active, .ufriend-btn:active, .uowner-btn:active { filter: brightness(1.3); }
+  /* user-avatar background set dynamically per user via userColor() */
+  .user-avatar {
+    width: 30px; height: 30px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 700; flex-shrink: 0;
+  }
+  .uname { font-size: 13px; font-weight: 600; }
+  .ustatus { font-size: 11px; color: var(--muted); }
+
+  /* ── Pin modal ── */
+  #pin-modal {
+    position: fixed; inset: 0; z-index: 500;
+    background: rgba(0,0,0,.35);
+    display: none; align-items: flex-end; justify-content: center;
+  }
+  #pin-modal.show { display: flex; }
+  /* While placing a new pin: clear the backdrop and let map taps reposition the pin. */
+  #pin-modal.placing { background: transparent; pointer-events: none; }
+  #pin-modal.placing .pin-sheet { pointer-events: auto; }
+  #pin-modal.placing #pin-move-hint { display: block !important; }
+  .pin-sheet {
+    width: min(480px, 100%);
+    background: rgba(22,27,34,0.66);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    border: 1px solid color-mix(in srgb, var(--tint) 30%, transparent);
+    border-top: 2px solid color-mix(in srgb, var(--tint) 55%, transparent);
+    border-radius: 20px 20px 0 0;
+    padding: 20px 18px;
+    padding-bottom: calc(24px + var(--safe-bot));
+    display: flex; flex-direction: column; gap: 14px;
+    margin-top: 28px;
+  }
+  .pin-sheet-title { font-size: 15px; font-weight: 700; }
+  .pin-coords { font-size: 11px; color: var(--muted); font-family: monospace; margin-top: 2px; display: block; }
+  .pin-cats { display: flex; gap: 7px; flex-wrap: wrap; }
+  .cat-btn {
+    padding: 6px 10px; border-radius: 20px;
+    border: 1px solid var(--border);
+    background: var(--bg); color: var(--text);
+    font-size: 12px; cursor: pointer; -webkit-tap-highlight-color: transparent;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .cat-btn.active { border-color: var(--accent) !important; background: color-mix(in srgb, var(--tint) 10%, transparent); color: var(--accent); }
+  /* 986: top-5 favourites, big enough to hit with a thumb in a moving truck. */
+  /* 1002: a group bubble is the primary member's marker, so it carried THAT person's parked
+     time or speed ("61h 29m" under two faces). It describes one of them, not the group --
+     the card you get by tapping the bubble lists each person's own. */
+  .mk-merged .mk-age, .mk-merged:not(.mk-same-speed) .mk-speed { display: none !important; }
+  /* 1003: ...except speed, when everyone in the bubble is live and moving at about the same
+     speed -- the same car. Then the number is true of all of them. */
+  .pin-favs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .pin-favs .cat-btn { flex-direction: column; justify-content: center; gap: 5px; min-height: 68px; padding: 8px 4px;
+    border-radius: 14px; font-size: 12.5px; font-weight: 700; text-align: center; line-height: 1.15; }
+  .pin-favs .pin-more-btn { color: var(--muted); border-style: dashed; }
+  .pin-favs .pin-more-btn .pm-ic { font-size: 22px; line-height: 1; }
+  /* 1050: editing the top 5 in place. */
+  .pin-favs .cat-btn { position: relative; }
+  .pin-favs .cat-btn.pf-editing { border-style: dashed; }
+  .pin-favs .pf-x { position: absolute; top: -7px; right: -7px; width: 26px; height: 26px; border-radius: 50%; background: #d93025; color: #fff;
+                    font-size: 14px; font-weight: 900; line-height: 26px; text-align: center; border: 2px solid var(--bg, #0d1117); }
+  .pin-favs .pin-fav-done { background: var(--accent); color: #1a1200; border-color: var(--accent); }
+  .pin-favs .pin-fav-done .pm-ic { font-size: 22px; line-height: 1; }
+  .pin-more-hint { font-size: 12px; color: var(--muted); margin: 2px 2px 0; }
+  .cat-star { margin-left: 2px; padding: 4px 2px 4px 6px; font-size: 15px; line-height: 1; color: var(--muted); }
+  .cat-star.on { color: #f0a500; }
+  .pin-preview {
+    width: 22px; height: 22px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 9px; font-weight: 800; color: #fff;
+    flex-shrink: 0; letter-spacing: -.5px;
+  }
+  .pin-input {
+    width: 100%; padding: 11px 14px;
+    background: var(--bg); border: 1px solid var(--border);
+    border-radius: var(--radius); color: var(--text); font-size: 14px;
+    outline: none; -webkit-appearance: none;
+  }
+  .pin-input:focus { border-color: var(--accent); }
+  .pin-actions { display: flex; gap: 10px; }
+  .btn-drop {
+    flex: 1; padding: 13px;
+    background: var(--accent); border: none; border-radius: var(--radius);
+    color: #0d1117; font-size: 14px; font-weight: 700; cursor: pointer;
+  }
+  .btn-cancel {
+    padding: 13px 16px;
+    background: var(--bg); border: 1px solid var(--border);
+    border-radius: var(--radius); color: var(--muted); font-size: 14px; cursor: pointer;
+  }
+
+  /* ── Locate me ── */
+  /* locate-me now lives inside #map-controls — inherits button styles */
+  #locate-me {
+    display: none; /* shown/hidden by setLocateMeVisible */
+    touch-action: manipulation;
+    font-size: 16px;
+  }
+  #locate-me.active-follow {
+    background: var(--accent) !important;
+    color: #000 !important;
+  }
+
+  /* ── Unread pin bubble ── */
+  #unread-pin-bubble {
+    position: fixed;
+    bottom: calc(74px + var(--safe-bot));
+    right: 14px; z-index: 151;
+    width: 46px; height: 52px;
+    background: var(--accent);
+    border-radius: 14px;
+    display: none; flex-direction: column;
+    align-items: center; justify-content: center; gap: 1px;
+    cursor: pointer;
+    box-shadow: 0 3px 16px color-mix(in srgb, var(--tint) 55%, transparent);
+    -webkit-tap-highlight-color: transparent;
+    animation: pin-pulse 1.5s ease-in-out infinite;
+  }
+  #unread-pin-bubble.visible { display: flex; }
+  #unread-pin-icon { line-height: 1; color: #0d1117; display: flex; }
+  #unread-pin-count {
+    font-size: 12px; font-weight: 800; color: #0d1117;
+    background: rgba(0,0,0,.18); border-radius: 8px;
+    padding: 1px 6px; min-width: 18px; text-align: center;
+  }
+  @keyframes pin-pulse {
+    0%,100% { transform: scale(1); box-shadow: 0 3px 16px color-mix(in srgb, var(--tint) 55%, transparent); }
+    50%      { transform: scale(1.08); box-shadow: 0 4px 22px color-mix(in srgb, var(--tint) 85%, transparent); }
+  }
+
+  /* ── Toast ── */
+  /* ── New pin alert banner ── */
+  #chat-alert {
+    position: fixed; top: calc(var(--topbar-h) + var(--safe-top) + 4px); left: 50%;
+    transform: translateX(-50%) translateY(-20px);
+    z-index: 601; transition: opacity .25s ease, transform .3s cubic-bezier(.34,1.56,.64,1);
+    width: min(380px, 92vw);
+    display: none; opacity: 0; pointer-events: none;
+  }
+  #chat-alert.show {
+    display: block; opacity: 1; pointer-events: auto;
+    transform: translateX(-50%) translateY(0);
+  }
+  #chat-alert-inner {
+    background: var(--surface); border: 1px solid #58a6ff;
+    border-radius: 14px; padding: 10px 12px;
+    display: flex; align-items: center; gap: 10px;
+    box-shadow: 0 4px 20px rgba(0,0,0,.5);
+  }
+  #chat-alert-icon { font-size: 22px; flex-shrink: 0; }
+  #chat-alert-text { flex: 1; min-width: 0; }
+  #chat-alert-who { font-size: 11px; font-weight: 700; color: #58a6ff; text-transform: uppercase; letter-spacing: .06em; }
+  #chat-alert-msg { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #chat-alert-open {
+    background: #58a6ff; border: none; border-radius: 8px;
+    padding: 6px 12px; color: #000; font-size: 12px; font-weight: 700;
+    cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  }
+  #chat-alert-close {
+    background: none; border: none; color: var(--muted);
+    font-size: 16px; cursor: pointer; flex-shrink: 0; line-height: 1;
+  }
+
+  /* Prominent JOIN banner — bigger/bolder than a toast so a new arrival is obvious. */
+  #join-alert {
+    position: fixed; top: calc(var(--topbar-h) + var(--safe-top) + 6px); left: 50%;
+    transform: translateX(-50%) translateY(-24px) scale(.96);
+    z-index: 602; width: min(380px, 94vw);
+    opacity: 0; pointer-events: none; display: none;
+    transition: opacity .25s ease, transform .35s cubic-bezier(.34,1.56,.64,1);
+  }
+  #join-alert.show { display: block; opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+  #join-alert-inner {
+    display: flex; align-items: center; gap: 12px;
+    background: linear-gradient(135deg, rgba(19,54,31,.97), rgba(13,30,20,.97));
+    border: 1.5px solid #3fb950; border-radius: 16px; padding: 13px 16px;
+    box-shadow: 0 6px 26px rgba(0,0,0,.55), 0 0 0 4px rgba(63,185,80,.12);
+  }
+  #join-alert-av {
+    width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0;
+    background: #3fb950; color: #0d1117; font-weight: 800; font-size: 15px;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 0 12px rgba(63,185,80,.5);
+  }
+  #join-alert-name { font-size: 17px; font-weight: 800; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #join-alert-sub  { font-size: 12px; font-weight: 700; color: #5ef0a0; letter-spacing: .04em; text-transform: uppercase; }
+
+  /* Device action buttons (Talk/Share/Map/✕): clear press feedback. */
+  .dev-act { transition: transform .07s ease, filter .12s ease; -webkit-tap-highlight-color: transparent; }
+  .dev-act:active { transform: scale(.88); filter: brightness(1.18); }
+
+  /* Member-count badge: bigger + a pop when the count changes so it's noticeable. */
+  #users-badge { box-shadow: 0 0 0 2px var(--bg); }
+  #users-badge.count-pop { animation: usersBadgePop .6s ease; }
+  @keyframes usersBadgePop {
+    0% { transform: scale(1); }
+    30% { transform: scale(1.7); box-shadow: 0 0 0 2px var(--bg), 0 0 14px rgba(63,185,80,.9); }
+    100% { transform: scale(1); }
+  }
+
+  #pin-alert {
+    position: fixed; top: calc(var(--topbar-h) + var(--safe-top) + 4px); left: 50%;
+    transform: translateX(-50%);
+    z-index: 601; transition: opacity .25s ease, transform .3s cubic-bezier(.34,1.56,.64,1);
+    width: min(380px, 92vw);
+    display: none; opacity: 0; pointer-events: none;
+  }
+  #pin-alert.show {
+    display: block; opacity: 1; pointer-events: auto;
+    transform: translateX(-50%);
+  }
+  #pin-alert-inner {
+    background: var(--surface); border: 1px solid var(--accent);
+    border-radius: 14px; padding: 10px 12px;
+    display: flex; align-items: center; gap: 10px;
+    box-shadow: 0 4px 20px rgba(0,0,0,.5);
+  }
+  #pin-alert-icon { display: flex; flex-shrink: 0; color: var(--accent); }
+  #pin-alert-text { flex: 1; min-width: 0; }
+  #pin-alert-who { font-size: 11px; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: .06em; }
+  #pin-alert-label { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #pin-alert-fly {
+    background: var(--accent); border: none; border-radius: 8px;
+    padding: 6px 12px; color: #0d1117; font-size: 12px; font-weight: 700;
+    cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  }
+  #pin-alert-close {
+    background: none; border: none; color: var(--muted);
+    font-size: 16px; cursor: pointer; flex-shrink: 0; line-height: 1;
+  }
+
+  /* 997: messages show at the TOP of the map, just under the toolbar. At the bottom they sat on
+     top of the person card and its buttons ("covers up what I need to see and tap", Jace). The
+     exact top is set from the map's own edge in toast(); this is the fallback. */
+  #toast {
+    position: fixed;
+    top: 200px; bottom: auto;
+    left: 50%; transform: translateX(-50%) translateY(-16px);
+    background: rgba(30,36,44,.97); border: 1px solid var(--border);
+    border-radius: 20px; padding: 8px 18px;
+    /* Wrap, don't ellipsize: nowrap + ellipsis silently chopped every message longer than the
+       screen ("you can't read the follow group message"). width:max-content keeps short toasts
+       tight; long ones wrap within 90vw and stay fully readable. */
+    font-size: 13px; color: var(--text); white-space: normal; text-align: center;
+    width: max-content;
+    transition: transform .25s ease, opacity .25s ease;
+    opacity: 0; z-index: 600; pointer-events: none;
+    max-width: 90vw;
+  }
+  #toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
+
+
+  /* ── Panel splash background ── */
+  .splash-bg {
+    background-color: rgba(22,27,34,0.97);
+    background-image: url('/icons/splash.png');
+    background-size: cover;
+    background-position: center;
+    background-blend-mode: overlay;
+  }
+
+  /* ── Unified panel/drawer header ── */
+  .panel-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 16px; border-bottom: 1px solid color-mix(in srgb, var(--tint) 30%, transparent); flex-shrink: 0;
+    /* Sticky so the title + close button never scroll away with a long panel. In panels whose
+       CONTENT is a separate scrolling child this is inert (the header isn't inside the
+       scroller); in panels that scroll as one element it pins the bar to the top. Needs its
+       own opaque-ish blurred background, since content slides beneath it. */
+    position: sticky; top: 0; z-index: 6;
+    background: rgba(13,17,23,0.92);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  }
+  .panel-title {
+    font-size: 15px; font-weight: 700; color: var(--accent);
+  }
+  .panel-close {
+    width: 30px; height: 30px; border-radius: 50%;
+    border: 1px solid color-mix(in srgb, var(--tint) 45%, transparent);
+    background: rgba(13,17,23,0.30); color: var(--accent); font-size: 16px;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0; -webkit-tap-highlight-color: transparent;
+  }
+  .panel-close:active { background: color-mix(in srgb, var(--tint) 25%, transparent); border-color: var(--accent); }
+  /* Bottom sheet handle */
+  .sheet-handle {
+    width: 40px; height: 4px; background: color-mix(in srgb, var(--tint) 50%, transparent);
+    border-radius: 2px; margin: 10px auto 12px;
+  }
+  /* ── Saved pins drawer ── */
+  #drawer-backdrop {
+    position: fixed; inset: 0; z-index: 199; display: none;
+    background: rgba(0,0,0,0.18);
+    -webkit-tap-highlight-color: transparent;
+  }
+  #drawer-backdrop.show { display: block; }
+  #saved-pins-drawer, #tracks-drawer, #track-detail-drawer, #places-drawer {
+    position: fixed; top: calc(var(--topbar-h) + var(--safe-top)); right: 0; bottom: 0; z-index: 302;
+    width: min(320px, 92vw);
+    background: rgba(13,17,23,0.55);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-left: 1px solid color-mix(in srgb, var(--tint) 45%, transparent);
+    box-shadow: -6px 0 24px rgba(0,0,0,0.5);
+    transform: translateX(100%); transition: transform .22s ease;
+    display: flex; flex-direction: column;
+  }
+  #saved-pins-drawer.open, #tracks-drawer.open, #track-detail-drawer.open, #places-drawer.open { transform: translateX(0); }
+  @keyframes recpulse { 0%,100%{opacity:1} 50%{opacity:.25} }
+  .trk-row { display:flex; align-items:center; gap:10px; background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin:6px 12px; cursor:pointer; }
+  .trk-row:active { background:rgba(255,255,255,.05); }
+  .trk-stat-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:10px 12px; }
+  .trk-stat { background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:9px 11px; }
+  .trk-stat .v { font-size:17px; font-weight:800; color:var(--text); line-height:1.1; }
+  .trk-stat .l { font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin-top:2px; }
+
+  /* ══ FIELD INSTRUMENTS — Activity panel and Radar finder ═══════════════════════════════════
+     Two full-screen instruments borrowed from Vector and rebuilt in GroundLink's own palette.
+     Deliberately quiet: an elevation ladder, real bevels, one circular anchor and hard contrast,
+     but no breathing gradients and no rotating rings. These run while somebody is walking a
+     trail with the screen on, and this app just spent a week buying battery back. */
+  .fi {
+    /* Pine, matching the rest of the ladder. These were blue-greys (rgba(34,41,52) and
+       friends) and were the last cold surfaces left once the skin went pine. */
+    --fi-e1:   rgba(20,27,30,.90);      /* card, translucent over the map */
+    --fi-e1hi: rgba(26,35,38,.94);
+    --fi-e2:   rgba(29,38,42,.95);      /* widget sitting on a card */
+    --fi-e2hi: rgba(38,50,56,.97);
+    --fi-well: #06080c;                 /* engraved, below the canvas */
+    --fi-hair: rgba(255,255,255,.08);
+    --fi-raise: inset 0 1px 0 rgba(255,255,255,.10), inset 0 -1px 0 rgba(0,0,0,.55),
+                0 1px 2px rgba(0,0,0,.6), 0 6px 14px -8px rgba(0,0,0,.9);
+    --fi-sunk:  inset 0 3px 8px rgba(0,0,0,.9), inset 0 -1px 0 rgba(255,255,255,.05);
+    position: fixed; inset: 0; z-index: 2400; display: none;
+    flex-direction: column; background: var(--bg);
+    padding-top: var(--safe-top); padding-bottom: var(--safe-bot);
+  }
+  .fi.show { display: flex; }
+  /* Split view: scope below, live map above. */
+  .fi.fi-split {
+    top: 50%;
+    border-top: 1px solid color-mix(in srgb, var(--tint) 50%, transparent);
+    box-shadow: 0 -10px 30px rgba(0,0,0,.65);
+    padding-top: 0;
+  }
+  .fi.fi-split .fi-head { padding: 6px 14px 2px; }
+  .fi.fi-split .fi-head h3 { font-size: 15px; }
+  /* Sized by what is LEFT, not by a guess at the viewport. The first attempt used
+     min(86vw, 34vh) and measured 276px of scope in 257px of space -- and because the radar's
+     body centres its stack, 67px of overflow clipped the TOP of the circle off rather than
+     scrolling. flex with aspect-ratio lets the canvas take the leftover height and work out
+     its own width, which fits any phone without another magic number. Measured after the
+     change: 164px scope, zero overflow.
+     justify-content matters as much as the size: a centred flex child that overflows is cut
+     off at BOTH ends and cannot be scrolled back into view. */
+  #radar-panel.fi-split .fi-body { justify-content: flex-start; overflow: hidden; }
+  #radar-panel.fi-split #radar-scope {
+    /* 1101 (Jace: "way too bunched up"): full width, leftover height. The circle is drawn as
+       big as the height allows and blip names spill into the side room instead of being cut
+       off at the edge of a square canvas. */
+    width: 100%; height: auto; flex: 1 1 auto; min-height: 0;
+    max-width: none; aspect-ratio: auto; margin: 0 0 2px;
+  }
+  #radar-panel.fi-split .fi-pills { margin-top: 6px; }
+  #radar-panel.fi-split .fi-pills button { padding: 6px 12px; white-space: nowrap; }
+  /* On a phone the readout sits BESIDE the scope, not under it. Stacked, a picked pin's name,
+     the distance and the direction took the height and left a 124px circle. */
+  @media (max-width: 899px) {
+    #radar-panel.fi-split .fi-body { display: grid; grid-template-columns: minmax(0,1fr) minmax(92px,auto);
+      grid-template-rows: minmax(0,1fr) auto; column-gap: 8px; align-items: center; }
+    #radar-panel.fi-split #radar-scope { grid-column: 1; grid-row: 1; width: 100%; height: 100%; margin: 0; }
+    #radar-panel.fi-split .fi-turn { grid-column: 2; grid-row: 1; margin: 0; max-width: 132px; }
+    #radar-panel.fi-split .fi-turn b { font-size: 26px; }
+    #radar-panel.fi-split .fi-turn span { font-size: 13px; margin-top: 5px; }
+    #radar-panel.fi-split .fi-pills { grid-column: 1 / -1; grid-row: 2; }
+  }
+  #radar-panel.fi-split .fi-note { display: none; }
+  #radar-panel.fi-split .fi-turn { margin-top: 0; gap: 0; }
+  #radar-panel.fi-split .fi-turn b { font-size: 30px; line-height: 1; }
+  #radar-panel.fi-split .fi-acts { padding-top: 8px; }
+  /* A wide window is the wrong shape for a top/bottom split: the map becomes a letterbox
+     strip and the scope gets a squashed half of a very tall panel. Side by side gives both
+     a sensible shape, and the padding above follows the sheet because it measures it. */
+  @media (min-width: 900px) {
+    .fi.fi-split { top: 0; left: 50%; border-top: none; border-left: 1px solid color-mix(in srgb, var(--tint) 50%, transparent);
+                   box-shadow: -10px 0 30px rgba(0,0,0,.65); padding-top: var(--safe-top); }
+    .fi.fi-split .fi-head { padding: 12px 14px 8px; }
+    #radar-panel.fi-split .fi-body { justify-content: center; }
+    #radar-panel.fi-split #radar-scope { max-width: 42vw; }
+    #radar-panel.fi-split .fi-note { display: block; }
+    #radar-panel.fi-split .fi-turn b { font-size: 40px; }
+  }
+  .fi-head { display:flex; align-items:center; gap:12px; padding:12px 14px 10px; flex-shrink:0; }
+  .fi-head h3 { flex:1; min-width:0; font-size:17px; font-weight:800; color:var(--text);
+                letter-spacing:-.01em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .fi-x { width:38px; height:38px; border-radius:50%; flex-shrink:0; cursor:pointer;
+          border:1px solid var(--fi-hair); color:var(--text); font-size:19px; line-height:1;
+          background:linear-gradient(160deg,var(--fi-e2hi),var(--fi-e2)); box-shadow:var(--fi-raise);
+          display:flex; align-items:center; justify-content:center; -webkit-tap-highlight-color:transparent; }
+  .fi-body { flex:1; min-height:0; overflow-y:auto; padding:0 14px 16px;
+              display:flex; flex-direction:column; }
+  /* The tiles take whatever height is left instead of leaving a dead band above the buttons. */
+  #act-grid { flex:1; min-height:0; grid-auto-rows:1fr; }
+  #act-grid .fi-tile { display:flex; flex-direction:column; justify-content:center; }
+  #act-note { flex-shrink:0; margin-top:10px; }
+  /* The radar has a fixed-size scope, so its stack centres in the space instead. */
+  #radar-panel .fi-body { justify-content:center; }
+
+  /* the one circular anchor */
+  .fi-anchor { position:relative; width:min(78vw,320px); aspect-ratio:1; margin:2px auto 14px; }
+  /* svg AND canvas. The rule used to name only svg, so the compass canvas added in 884 kept
+     its intrinsic 300x150 and spilled out of a 320px square box as a white slab with a broken
+     element marker in the corner -- reported 2026-10-11. The radar's canvas escaped this only
+     because it carries its own #radar-scope size rule. */
+  .fi-anchor svg, .fi-anchor canvas { width:100%; height:100%; display:block; }
+  .fi-read { position:absolute; inset:0; display:flex; flex-direction:column;
+             align-items:center; justify-content:center; pointer-events:none; }
+  .fi-read b { font-size:clamp(50px,17vw,84px); font-weight:800; color:var(--v2-ink, #fff);
+               line-height:.86; letter-spacing:-.04em; font-variant-numeric:tabular-nums;
+               font-family:var(--v2-mono, ui-monospace), 'JetBrains Mono', monospace; }
+  .fi-read i { font-style:normal; font-size:13px; font-weight:800; color:var(--v2-acc, var(--muted));
+               text-transform:uppercase; letter-spacing:.14em; margin-top:8px;
+               font-family:ui-monospace,'JetBrains Mono',monospace; }
+  .fi-read s { text-decoration:none; font-size:15px; font-weight:700; color:var(--text); margin-top:5px; }
+
+  /* tiles */
+  .fi-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .fi-tile { border-radius:16px; padding:11px 13px 10px;
+             background:linear-gradient(158deg,var(--fi-e1hi),var(--fi-e1) 70%);
+             border:1px solid var(--fi-hair); box-shadow:var(--fi-raise); }
+  .fi-tile .v { font-size:22px; font-weight:800; color:var(--v2-ink, #fff); line-height:1.05;
+                font-variant-numeric:tabular-nums; letter-spacing:-.02em;
+                font-family:ui-monospace,'JetBrains Mono',monospace; }
+  .fi-tile .u { font-size:13px; font-weight:700; color:var(--muted); margin-left:3px;
+                font-family:ui-monospace,'JetBrains Mono',monospace; }
+  .fi-tile .l { font-size:12px; font-weight:800; color:var(--muted); text-transform:uppercase;
+                letter-spacing:.12em; margin-top:3px; font-family:ui-monospace,'JetBrains Mono',monospace; }
+  /* every tile carries a cue — the recessed well is the object at the other elevation */
+  .fi-cue { height:6px; border-radius:999px; background:var(--fi-well); box-shadow:var(--fi-sunk);
+            margin-top:9px; overflow:hidden; }
+  .fi-cue i { display:block; height:100%; width:0; border-radius:999px;
+              background:linear-gradient(90deg,var(--accent2),var(--accent));
+              box-shadow:0 0 6px color-mix(in srgb, var(--tint) 75%, transparent); transition:width .3s ease; }
+  .fi-cue.g i { background:linear-gradient(90deg,#2ea043,#3fb950); box-shadow:0 0 6px rgba(63,185,80,.7); }
+  .fi-cue.r i { background:linear-gradient(90deg,#b0342c,#e74c3c); box-shadow:0 0 6px rgba(231,76,60,.7); }
+
+  /* footer actions */
+  .fi-acts { display:flex; gap:10px; padding:12px 14px calc(var(--safe-bot) + 12px); flex-shrink:0; }
+  .fi-btn { flex:1; padding:14px 12px; border-radius:15px; font-size:15px; font-weight:800; cursor:pointer;
+            border:1px solid var(--fi-hair); color:var(--text);
+            background:linear-gradient(160deg,var(--fi-e2hi),var(--fi-e2)); box-shadow:var(--fi-raise);
+            -webkit-tap-highlight-color:transparent; }
+  .fi-btn.pri { color:#1a1200; border:none; background:linear-gradient(150deg,#ffc247,var(--accent));
+                box-shadow:0 4px 12px color-mix(in srgb, var(--tint) 40%, transparent), inset 0 1px 0 rgba(255,255,255,.55); }
+  .fi-btn.dan { color:#fff; border:none; background:linear-gradient(150deg,#e74c3c,#b0342c);
+                box-shadow:0 4px 12px rgba(231,76,60,.35), inset 0 1px 0 rgba(255,255,255,.3); }
+
+  /* radar scope */
+  #radar-scope { width:min(92vw,420px); aspect-ratio:1; margin:0 auto; display:block; }
+  .fi-turn { text-align:center; margin:10px 0 2px; }
+  .fi-turn b { display:block; font-size:clamp(40px,14vw,64px); font-weight:800; color:var(--v2-ink, #fff);
+               line-height:.9; font-variant-numeric:tabular-nums; letter-spacing:-.04em;
+               font-family:ui-monospace,'JetBrains Mono',monospace; }
+  .fi-turn span { display:block; font-size:15px; font-weight:800; margin-top:7px; }
+  /* range picker — pills sunk into a well, the only pill shape in here */
+  .fi-pills { display:flex; gap:3px; padding:3px; border-radius:999px; background:var(--fi-well);
+              box-shadow:var(--fi-sunk); margin:14px auto 0; width:fit-content; max-width:100%; }
+  .fi-pills button { padding:8px 14px; border:none; border-radius:999px; background:transparent;
+                     color:var(--muted); font-size:13px; font-weight:800; cursor:pointer;
+                     font-family:ui-monospace,'JetBrains Mono',monospace;
+                     -webkit-tap-highlight-color:transparent; }
+  .fi-pills button[aria-pressed="true"] { color:#1a1200;
+                     background:linear-gradient(150deg,#ffc247,var(--accent));
+                     box-shadow:0 3px 10px color-mix(in srgb, var(--tint) 45%, transparent), inset 0 1px 0 rgba(255,255,255,.55); }
+  .fi-note { font-size:13px; color:var(--muted); text-align:center; padding:12px 6px 0; line-height:1.45; }
+  .fi-btn:focus-visible, .fi-x:focus-visible, .fi-pills button:focus-visible {
+    outline:2px solid var(--accent); outline-offset:2px; }
+  @media (prefers-reduced-motion: reduce) { .fi-cue i { transition:none; } }
+  #saved-pins-list { flex:1; overflow-y:auto; padding:8px 12px; display:flex; flex-direction:column; gap:8px; }
+  #saved-pins-filter { display:flex; gap:6px; flex-wrap:wrap; padding:8px 12px; border-bottom:1px solid var(--border); }
+  #saved-pins-filter:empty { display:none; padding:0; border:none; }
+  .sv-chip { background:var(--bg); border:1px solid var(--border); border-radius:14px; padding:4px 11px; font-size:11px; font-weight:600; color:var(--muted); cursor:pointer; white-space:nowrap; }
+  .sv-chip.active { background:var(--accent); border-color:var(--accent); color:#000; }
+  #saved-pins-foot { padding:10px 12px; border-top:1px solid var(--border); background:rgba(13,17,23,0.45); }
+  #saved-pins-foot.hidden { display:none; }
+  #saved-pins-add-all { width:100%; background:var(--accent); border:none; border-radius:10px; padding:11px; font-size:13px; font-weight:800; color:#000; cursor:pointer; }
+  #saved-pins-add-all[disabled] { opacity:.45; cursor:default; }
+  .sv-card { background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px 12px;display:flex;align-items:center;gap:10px;cursor:pointer;transition:border-color .15s; }
+  .sv-card:active { border-color:var(--accent); }
+  .sv-dot { width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;color:#fff;flex-shrink:0; }
+  .sv-body { flex:1;min-width:0; }
+  .sv-cat { font-size:10px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;margin-bottom:2px; }
+  .sv-label { font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
+  .sv-meta { font-size:11px;color:var(--muted); }
+  .sv-btns { display:flex;flex-direction:column;gap:4px;flex-shrink:0; }
+  .sv-share { background:var(--accent);border:none;border-radius:6px;padding:5px 10px;font-size:11px;font-weight:700;color:#000;cursor:pointer; }
+  .sv-del { background:none;border:1px solid var(--border);border-radius:6px;padding:5px 10px;font-size:11px;color:var(--muted);cursor:pointer; }
+
+  /* ── Mapbox popup overrides — translucent + compact, sits below the dot ── */
+  .mapboxgl-popup-content {
+    background: rgba(13,17,23,0.82) !important;
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(255,255,255,0.12) !important;
+    border-radius: 10px !important;
+    padding: 7px 11px !important;
+    color: var(--text) !important;
+    font-family: inherit !important;
+    box-shadow: 0 4px 16px rgba(0,0,0,.4) !important;
+    min-width: 0;
+  }
+  .mapboxgl-popup-tip { display: none; }
+  .pop-cat { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; margin-bottom: 4px; }
+  .pop-label { font-size: 15px; font-weight: 700; margin-bottom: 6px; line-height: 1.3; }
+  .pop-dist { font-size: 14px; font-weight: 600; color: var(--accent); margin-bottom: 3px; }
+  .pop-coords { font-size: 11px; color: #c2ccd6; font-family: monospace; margin-bottom: 4px; }
+  .pop-meta { font-size: 12px; color: #c2ccd6; }
+  .pop-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .pop-btn { flex: 1 1 calc(50% - 3px); min-width: 0; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer; padding: 7px 4px; border: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pop-edit { background: var(--accent); border-color: var(--accent); color: #000; }
+  .pop-save { background: none; color: var(--accent); border-color: var(--accent); }
+  .pop-save.is-saved { color: var(--muted); border-color: var(--border); }
+  .pop-del { background: none; border: 1px solid var(--danger); color: var(--danger); }
+  .mapboxgl-ctrl-bottom-left, .mapboxgl-ctrl-bottom-right { display: none; }
+
+  /* ── Room list ── */
+  #room-list-section { display: flex; flex-direction: column; gap: 8px; }
+  /* Count of things added to a Crew since you last opened it. Sits against the chevron so the
+     eye finds it on the way to tapping in, and only exists when there IS something new. */
+  .room-new-badge { flex-shrink: 0; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px;
+    background: var(--accent); color: #0d1117; font-size: 11px; font-weight: 800;
+    display: flex; align-items: center; justify-content: center; margin-left: 6px;
+    font-variant-numeric: tabular-nums; }
+  .room-list-label { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  #home-filter button { flex: 1; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 9px 10px; font-size: 13.5px; font-weight: 700; color: #b6bfca; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  #home-filter button.active { background: color-mix(in srgb, var(--tint) 12%, transparent); border-color: var(--accent); color: var(--accent); }
+  /* Sized so at least THREE full room boxes are visible before scrolling kicks in — a box this
+     small was a cramped, fiddly target to actually scroll inside (floor bumped from 124px, which
+     was barely 2 rows and left almost no room for a swipe gesture to register before hitting the
+     edge). Now grows up to ~4-5 rows on taller screens. */
+  #room-list { display: flex; flex-direction: column; gap: 6px; max-height: clamp(190px, 34vh, 320px); overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  /* Short / landscape screens: compact the join card so the whole front page fits without
+     the page itself scrolling. Drop the redundant front buttons + extra banners, tighten
+     spacing, and keep the room list at ~2 rows. */
+  @media (max-height: 900px) {
+    #join-screen { padding-top: calc(var(--safe-top) + 6px); padding-bottom: calc(var(--safe-bot) + 6px); }
+    .join-card { gap: 7px; padding: 11px 14px 12px; }
+    .join-panel { gap: 6px; }
+    #front-extra-actions, #install-banner { display: none !important; }
+    .join-sub { display: none; }
+    #room-list { max-height: clamp(160px, 28vh, 220px); }
+    #circle-switcher-list { max-height: 200px; }
+  }
+  .room-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 14px; border-radius: var(--radius);
+    background: var(--bg); border: 1px solid var(--border);
+    cursor: pointer; transition: border-color .15s; gap: 10px;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  }
+  .room-item.peeking { border-color: var(--accent); background: color-mix(in srgb, var(--tint) 6%, transparent); }
+  .room-item:active { border-color: var(--accent); }
+  /* 1104: a tapped crew says so at once, and keeps saying so until the map is up. */
+  .room-item.opening, body.ui-v2 .room-item.opening, body.ui-v2 #crews-list > .room-item.opening { border-color: var(--accent); background: var(--v2-e2h, color-mix(in srgb, var(--tint) 10%, transparent)) !important; box-shadow: inset 4px 0 0 var(--accent) !important; }
+  .ha-row.opening, body.ui-v2 .ha-row.opening, #talk-list > div.opening, body.ui-v2 #talk-list > div.opening { background: var(--v2-e2h, color-mix(in srgb, var(--tint) 10%, transparent)) !important; box-shadow: inset 4px 0 0 var(--accent) !important; }
+  .room-item.opening .room-meta { color: var(--accent); font-weight: 700; }
+  .gl-row-spin { width: 20px; height: 20px; flex-shrink: 0; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: glspin .7s linear infinite; }
+  @media (prefers-reduced-motion: reduce) { .gl-row-spin { animation-duration: 2s; } }
+  .room-item-left { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+  .room-name { font-size: 15.5px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .room-meta { font-size: 12.5px; color: var(--muted); margin-top: 1px; }
+  .room-join-btn {
+    background: var(--accent); border: none; border-radius: 8px;
+    padding: 6px 14px; color: #0d1117; font-size: 12px; font-weight: 700;
+    cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  }
+  .room-empty { font-size: 13.5px; color: var(--muted); text-align: center; padding: 12px 0; line-height: 1.5; }
+  .room-loading { font-size: 13px; color: var(--muted); text-align: center; padding: 8px 0; }
+  .divider-or {
+    display: flex; align-items: center; gap: 10px;
+    font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: .04em;
+  }
+  .divider-or::before, .divider-or::after { content:''; flex:1; height:1px; background: var(--border); }
+
+  /* ═══════════════════════════════════════════════════════════════════
+     RESTYLE FOUNDATION — admin-matched design language
+     (additive helpers; applied surface-by-surface)
+     ═══════════════════════════════════════════════════════════════════ */
+  /* Line-icon family: uniform 2px stroke, currentColor, no fill */
+  .licon { width: 20px; height: 20px; display: inline-block; vertical-align: middle;
+    fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  .licon-sm { width: 15px; height: 15px; }
+  .licon-lg { width: 26px; height: 26px; }
+  .licon-xl { width: 40px; height: 40px; stroke-width: 1.75; }
+
+  /* Segmented bar — one gold-edged container, transparent inner buttons,
+     active = solid gold fill with dark icon (admin tab-nav language) */
+  .seg-bar { display: flex; gap: 4px; background: rgba(13,17,23,0.55);
+    border: 1px solid color-mix(in srgb, var(--tint) 45%, transparent); border-radius: 12px; padding: 5px; }
+  .seg-btn { flex: 1; min-height: 40px; display: flex; align-items: center; justify-content: center; gap: 7px;
+    border: none; border-radius: 8px; background: transparent; color: var(--muted);
+    font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; position: relative;
+    transition: background .12s, color .12s; -webkit-tap-highlight-color: transparent; }
+
+  .seg-btn.active, .seg-btn[aria-selected="true"] { background: var(--accent); color: #0d1117; font-weight: 700; }
+
+  .seg-btn .licon { width: 19px; height: 19px; }
+  /* 1065: Map Layers base maps as one list, top to bottom. */
+  .base-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+  .base-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 10px 14px; text-align: left;
+    background: var(--bg); border: 2px solid var(--border); border-radius: 12px; color: var(--text); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .base-row .licon { width: 22px; height: 22px; flex-shrink: 0; }
+  .base-row-txt { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+  .base-row-txt b { font-size: 16px; font-weight: 700; }
+  .base-row-txt small { font-size: 13px; color: var(--muted); line-height: 1.3; }
+  .base-row-on { display: none; font-size: 12px; font-weight: 800; padding: 3px 9px; border-radius: 999px; background: var(--accent); color: #0d1117; }
+  .base-row.active { border-color: var(--accent); }
+  .base-row.active .base-row-on { display: inline-block; }
+  .base-row:active { transform: scale(.985); }
+
+  /* Glassy floating surface over the map — low-opacity dark tint, gold edge, NO blur */
+  .glass-surface { background: rgba(13,17,23,0.55); border: 1px solid color-mix(in srgb, var(--tint) 45%, transparent);
+    border-radius: 14px; box-shadow: 0 6px 24px rgba(0,0,0,0.5); }
+
+  /* Solid full-screen sheet — solid dark, gold section titles, thin gold dividers */
+  .solid-sheet { background: var(--bg) !important; background-image: none !important;
+    border-top: 1px solid color-mix(in srgb, var(--tint) 45%, transparent) !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+  .section-title { font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--accent); margin-bottom: 8px; }
+  .gold-divider { height: 1px; background: color-mix(in srgb, var(--tint) 30%, transparent); border: none; margin: 12px 0; }
+
+  /* Inputs */
+  .fld { width: 100%; padding: 11px 14px; background: var(--bg); border: 1px solid var(--border);
+    border-radius: var(--radius); color: var(--text); font-size: 15px; outline: none;
+    transition: border-color .15s; -webkit-appearance: none; }
+  .fld:focus { border-color: var(--accent); }
+
+  /* Buttons — gold-filled primary (dark text), gold-outlined secondary */
+  .btn-gold { background: var(--accent); border: none; color: #0d1117; font-weight: 700;
+    border-radius: var(--radius); cursor: pointer; }
+  .btn-gold:active { opacity: .82; }
+  .btn-ghost { background: transparent; border: 1px solid color-mix(in srgb, var(--tint) 45%, transparent); color: var(--accent);
+    font-weight: 600; border-radius: var(--radius); cursor: pointer; }
+
+
+  /* Pills */
+  .pill { font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 20px; white-space: nowrap; }
+  .pill-on { background: var(--accent); color: #0d1117; }
+  .pill-off { background: var(--border); color: var(--muted); }
