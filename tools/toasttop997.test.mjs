@@ -3,7 +3,8 @@
 // Usage:  node tools/toasttop997.test.mjs [path/to/public]
 import { readFileSync } from 'node:fs';
 const dir = (process.argv[2] || 'public').replace(/\/$/, '');
-const idx = readFileSync(dir + '/index.html', 'utf8').replace(/\r\n/g, '\n');
+const idx = readFileSync(dir + '/index.html', 'utf8').replace(/\r\n/g, '\n')
+  + '\n' + readFileSync(dir + '/css/app.css', 'utf8').replace(/\r\n/g, '\n');
 let fails = 0, n = 0;
 const ok = (c, m) => { n++; if (!c) { fails++; console.log('FAIL —', m); } };
 ok(/#toast \{\s*position: fixed;\s*top: 200px; bottom: auto;/.test(idx), 'toast anchored at the top');

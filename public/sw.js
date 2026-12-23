@@ -212,6 +212,17 @@ self.addEventListener('fetch', e => {
     return;
   }
 
+  // Hashed split assets never change under the same URL.
+  if (/\/(css|js|dist)\//.test(url.pathname) && /[?&]v=|\.[a-f0-9]{10}\./.test(href)) {
+    e.respondWith(
+      caches.match(e.request).then(cached => cached || fetch(e.request).then(resp => {
+        try { var clone = resp.clone(); caches.open(CACHE).then(c => c.put(e.request, clone)); } catch (e2) {}
+        return resp;
+      }))
+    );
+    return;
+  }
+
   // Other same-origin assets — network-first, 5 min cache fallback
   e.respondWith(
     fetch(e.request)

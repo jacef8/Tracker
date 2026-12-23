@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 const src = readFileSync('public/index.html', 'utf8').replace(/\r\n/g, '\n');
 const styles = [...src.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map(m => m[1]);
+try { styles.push(readFileSync('public/css/app.css', 'utf8')); } catch (e) {}
 const decl = new Map();           // selector -> [{props, important, line}]
 for (const css of styles) {
   const base = src.indexOf(css);

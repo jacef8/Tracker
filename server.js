@@ -1,5 +1,7 @@
 const express = require('express');
 const path    = require('path');
+const zlib    = require('zlib');
+const fs      = require('fs');
 const webpush = require('web-push');
 const app     = express();
 const PORT    = process.env.PORT || 3000;
@@ -11,6 +13,42 @@ const CURRENT_VERSION = '1.8';
 app.set('trust proxy', true);
 
 app.use(express.json({ limit: '64kb' }));
+
+// Brotli when the client accepts it, gzip otherwise. GeoJSON overlays are multi-megabyte
+// and were previously sent uncompressed from this process.
+app.use(function compressStatic(req, res, next) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  var urlPath = (req.path || '').split('?')[0];
+  if (!/\.(html|js|css|json|geojson|svg|txt|map)$/i.test(urlPath) && urlPath !== '/') return next();
+  var accept = String(req.headers['accept-encoding'] || '');
+  var wantsBr = /\bbr\b/.test(accept);
+  var wantsGzip = /\bgzip\b/.test(accept);
+  if (!wantsBr && !wantsGzip) return next();
+  var file = urlPath === '/' ? path.join(__dirname, 'public', 'index.html')
+           : path.join(__dirname, 'public', urlPath.replace(/^\//, ''));
+  if (file.indexOf(path.join(__dirname, 'public')) !== 0) return next();
+  fs.stat(file, function (err, st) {
+    if (err || !st.isFile()) return next();
+    var raw = fs.createReadStream(file);
+    var enc = wantsBr ? 'br' : 'gzip';
+    res.setHeader('Content-Encoding', enc);
+    res.setHeader('Vary', 'Accept-Encoding');
+    if (/\.geojson$/i.test(file)) res.setHeader('Content-Type', 'application/geo+json');
+    else if (/\.html$/i.test(file) || urlPath === '/') res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    else if (/\.js$/i.test(file)) res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    else if (/\.css$/i.test(file)) res.setHeader('Content-Type', 'text/css; charset=utf-8');
+    else if (/\.json$/i.test(file)) res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    if (/\.(js|css)$/i.test(file) && /[?&]v=/.test(req.url || '')) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    } else if (/\.html$/i.test(file) || urlPath === '/' || /version\.json$|native-latest\.json$|sw\.js$/i.test(file)) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    } else if (/\.geojson$/i.test(file)) {
+      res.setHeader('Cache-Control', 'public, max-age=300');
+    }
+    if (req.method === 'HEAD') { res.end(); raw.destroy(); return; }
+    raw.pipe(wantsBr ? zlib.createBrotliCompress() : zlib.createGzip()).pipe(res);
+  });
+});
 
 // ─── Rate limiting ───────────────────────────────────────────────────
 // Lightweight in-memory limiter (no new dependency) -- fine for a single Railway instance.
@@ -2358,6 +2396,13 @@ app.use(express.static(path.join(__dirname, 'public'), {
     if (filePath.endsWith('.apk')) {
       res.setHeader('Content-Type', 'application/vnd.android.package-archive');
       res.setHeader('Content-Disposition', 'attachment; filename="GroundLink.apk"');
+    }
+    if (filePath.endsWith('.geojson')) {
+      res.setHeader('Content-Type', 'application/geo+json');
+      res.setHeader('Cache-Control', 'public, max-age=300');
+    }
+    if (/[\\/](css|js)[\\/]/.test(filePath) && /\.(css|js)$/.test(filePath)) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     }
   }
 }));
