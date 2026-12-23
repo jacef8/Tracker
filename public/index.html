@@ -157,7 +157,7 @@ window._timedOnValue = function (orig) {
 <!-- Mapbox -->
 <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet" />
 <script src="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js"></script>
-<script src="/js/gl-honesty.js?v=1116"></script>
+<script src="/js/gl-honesty.js?v=1117"></script>
 
 <!-- Firebase -->
 <script type="module">
@@ -381,10 +381,10 @@ window._timedOnValue = function (orig) {
   } catch (e) { console.warn('auth init', e); }
 </script>
 
-<link rel="stylesheet" href="/css/app.css?v=1116" />
+<link rel="stylesheet" href="/css/app.css?v=1117" />
 </head>
 <body>
-<script>/* 1040: Simple mode is the default; set before first paint so the full toolbar never flashes. */try{if(localStorage.getItem('gl_ui_mode')!=='hunt')document.body.classList.add('simple-ui')}catch(e){}</script>
+<script>/* 1116: one map-first shell. Set before first paint so the old toolbar never flashes. */try{document.body.classList.add('simple-ui','gl-shell')}catch(e){}</script>
 
 <!-- ═══ LINE-ICON SPRITE — one 2px-stroke family, inherits currentColor ═══ -->
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
@@ -999,10 +999,10 @@ window._timedOnValue = function (orig) {
   </div>
 </div>
 <!-- Update-available banner (shown when a newer build is deployed) -->
-<div id="conn-banner" role="status" style="display:none;position:fixed;top:calc(var(--safe-top) + 8px);left:50%;transform:translateX(-50%);z-index:145;background:#3a2a13;color:#ffe8c2;font-weight:700;font-size:12.5px;padding:8px 14px;border-radius:18px;border:1px solid #E0A05A;box-shadow:0 4px 18px rgba(0,0,0,.45);max-width:92vw;pointer-events:none">Reconnecting — positions may be out of date</div>
-<div id="update-banner" onclick="window._applyUpdate()" style="display:none;position:fixed;top:calc(var(--safe-top) + var(--topbar-h) + 10px);left:50%;transform:translateX(-50%);z-index:140;background:var(--accent);color:#000;font-weight:800;font-size:13px;padding:9px 16px;border-radius:22px;box-shadow:0 4px 18px rgba(0,0,0,.55);cursor:pointer;align-items:center;gap:8px;max-width:92vw;-webkit-tap-highlight-color:transparent">
-  <svg class="licon licon-sm" style="color:#000"><use href="#ic-download"/></svg>
-  <span>New version available — tap to update</span>
+<div id="conn-banner" class="gl-trust" role="status" style="display:none"><i class="gl-trust-dot amber"></i><span>Reconnecting… positions may be old</span></div>
+<div id="update-banner" class="gl-trust gl-trust-update" onclick="window._applyUpdate()" style="display:none">
+  <i class="gl-trust-dot accent"></i>
+  <span>Build ready — tap to refresh</span>
 </div>
 
 <!-- ══ MAP ════════════════════════════════════════════════════════════ -->
@@ -2942,7 +2942,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1116;
+var APP_BUILD = 1117;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -7888,10 +7888,15 @@ window._syncAccuracyCircle = function (uid, data) {
     if (typeof _styleReady === 'function' && !_styleReady()) return;
     var accFt = +data.accuracy || 0;
     var id = 'acc-' + uid;
-    var poor = accFt >= 80;
+    var lineId = id + '-line';
+    var pres = null;
+    try { pres = window._presenceOf ? window._presenceOf(uid, data) : null; } catch (e) {}
+    var checkPhone = !!(pres && (pres.key === 'check' || pres.key === 'lost'));
+    var poor = accFt >= 80 || checkPhone;
     if (!poor) {
       // Heartbeats re-render every marker. Removing a layer that is already gone still
       // walks the style and, on iPhone, can flash the WebGL canvas.
+      if (map.getLayer(lineId)) map.removeLayer(lineId);
       if (map.getLayer(id)) map.removeLayer(id);
       if (map.getSource(id)) map.removeSource(id);
       delete window._accCircleSig[uid];
@@ -7900,19 +7905,27 @@ window._syncAccuracyCircle = function (uid, data) {
     // Same spot and radius: do not re-upload the polygon. A redundant setData forces a
     // full canvas redraw; on iOS WKWebView that reads as the map flashing about once a
     // second while the DOM pin keeps gliding.
-    var sig = data.lng.toFixed(6) + ',' + data.lat.toFixed(6) + ',' + Math.round(accFt);
+    var sig = data.lng.toFixed(6) + ',' + data.lat.toFixed(6) + ',' + Math.round(accFt) + ',' + (checkPhone ? 'c' : 'p');
     if (window._accCircleSig[uid] === sig && map.getSource(id) && map.getLayer(id)) return;
-    var m = accFt / 3.28084;
+    var m = Math.max(accFt, checkPhone ? 80 : 0) / 3.28084;
     var pts = [], n = 32, cos = Math.cos(data.lat * Math.PI / 180) || 1;
     for (var i = 0; i <= n; i++) {
       var th = (i / n) * Math.PI * 2;
       pts.push([data.lng + (m * Math.sin(th)) / (111320 * cos), data.lat + (m * Math.cos(th)) / 111320]);
     }
     var geo = { type: 'Feature', geometry: { type: 'Polygon', coordinates: [pts] } };
+    var ring = checkPhone ? '#E0A05A' : '#58a6ff';
     if (map.getSource(id)) map.getSource(id).setData(geo);
     else {
       map.addSource(id, { type: 'geojson', data: geo });
-      map.addLayer({ id: id, type: 'fill', source: id, paint: { 'fill-color': '#58a6ff', 'fill-opacity': 0.12 } });
+      map.addLayer({ id: id, type: 'fill', source: id, paint: { 'fill-color': ring, 'fill-opacity': 0.12 } });
+    }
+    if (checkPhone) {
+      if (!map.getLayer(lineId)) {
+        map.addLayer({ id: lineId, type: 'line', source: id, paint: { 'line-color': '#E0A05A', 'line-width': 2, 'line-dasharray': [2, 1.6], 'line-opacity': 0.9 } });
+      }
+    } else if (map.getLayer(lineId)) {
+      map.removeLayer(lineId);
     }
     window._accCircleSig[uid] = sig;
   } catch (e) {}
@@ -20908,7 +20921,10 @@ function listenUsers() {
                   : (_pres.key === 'parked') ? 'parked'
                   : (_pres.key === 'check' || _pres.key === 'lost') ? 'alert'
                   : 'gone';
-      const borderColor = _pres.calm ? '#00e676' : '#E0A05A';
+      const borderColor = (_pres.key === 'live') ? '#00e676'
+                        : (_pres.key === 'parked') ? '#2ec4b6'
+                        : (_pres.key === 'check' || _pres.key === 'lost') ? '#E0A05A'
+                        : '#a9b4bf';
       const ringClass   = isLive ? 'mk-ring-live' : (_pres.key === 'parked' ? 'mk-ring-parked' : (_pres.calm ? '' : 'mk-ring-stale'));
       // Someone else's hunt mode, straight off their own published expiry.
       const isHunting   = (data.hunt || 0) > now;
@@ -20980,7 +20996,7 @@ function listenUsers() {
         userMarkers[uid]._uid = uid;   // lets _animateMarker drag this member's trail tip along
         try { if (userMarkers[uid]._el) userMarkers[uid]._el.__uid = uid; } catch (e) {}   // and lets the chip helpers see whose marker this is
         userMarkers[uid]._fillColor = fillColor;
-        userMarkers[uid]._soloOpacity = (_pres.key === 'stale' || _pres.key === 'off') ? '0.55' : '1';
+        userMarkers[uid]._soloOpacity = (_pres.key === 'stale' || _pres.key === 'off') ? '0.60' : '1';
         try { if (el.style.opacity !== userMarkers[uid]._soloOpacity) el.style.opacity = userMarkers[uid]._soloOpacity; } catch (e) {}
         userMarkers[uid]._borderShorthand = isMine ? ('4px solid ' + borderColor) : ('3px solid ' + borderColor);
         userMarkers[uid]._ringClass = ringClass;
@@ -21082,7 +21098,7 @@ function listenUsers() {
         // Update appearance
         const el = userMarkers[uid]._el || userMarkers[uid].getElement();
         userMarkers[uid]._fillColor = fillColor;
-        userMarkers[uid]._soloOpacity = (_pres.key === 'stale' || _pres.key === 'off') ? '0.55' : '1';
+        userMarkers[uid]._soloOpacity = (_pres.key === 'stale' || _pres.key === 'off') ? '0.60' : '1';
         try { if (el && el.style.opacity !== userMarkers[uid]._soloOpacity) el.style.opacity = userMarkers[uid]._soloOpacity; } catch (e) {}
         userMarkers[uid]._borderShorthand = isMine ? ('4px solid ' + borderColor) : ('3px solid ' + borderColor);
         userMarkers[uid]._ringClass = ringClass;
@@ -33377,6 +33393,9 @@ window._toggleGroupFollowExcl = function (id, name) {
 function _syncTopbarH() {
   try {
     var tb = document.getElementById('topbar');
+    var shellTop = document.getElementById('ss-top');
+    var root = document.getElementById('ss-root');
+    if (root && root.classList && root.classList.contains('on') && shellTop) tb = shellTop;
     if (!tb) return;
     var h = tb.getBoundingClientRect().height;
     if (!(h > 0)) return;
@@ -33484,12 +33503,25 @@ window._sheetFitPad = function (gp, fp, ch) {
 function _followPadding() {
   var top = 100, bottom = 130; // fallback if the elements are ever missing
   try {
-    var r = document.getElementById('topbar').getBoundingClientRect();
-    if (r.height > 0) top = r.height + 12;
-  } catch (e) {}
-  try {
-    var r2 = document.getElementById('map-controls').getBoundingClientRect();
-    if (r2.height > 0) bottom = (window.innerHeight - r2.top) + 12;
+    var root = document.getElementById('ss-root');
+    var shellOn = !!(root && root.classList && root.classList.contains('on'));
+    if (shellOn) {
+      var st = document.getElementById('ss-top');
+      if (st) {
+        var rt = st.getBoundingClientRect();
+        if (rt.height > 0) top = Math.max(rt.bottom, rt.height) + 8;
+      }
+      var sh = document.getElementById('ss-sheet');
+      if (sh) {
+        var rs = sh.getBoundingClientRect();
+        if (rs.height > 0 && rs.top < window.innerHeight) bottom = (window.innerHeight - rs.top) + 12;
+      }
+    } else {
+      var r = document.getElementById('topbar').getBoundingClientRect();
+      if (r.height > 0) top = r.height + 12;
+      var r2 = document.getElementById('map-controls').getBoundingClientRect();
+      if (r2.height > 0) bottom = (window.innerHeight - r2.top) + 12;
+    }
   } catch (e) {}
   // cameraForBounds/_allPointsVisible treat each member as a dimensionless point, but a
   // rendered marker is a 44px circle (22px radius) plus shadow/border slop, and can also grow
@@ -36912,154 +36944,17 @@ window._voiceMod().then(function (m) {
   else apply();
 })();
 </script>
-<!-- ══ SIMPLE MODE (1040) ══════════════════════════════════════════════════════════════════
-     The family said the app was too hard to use (2026-11-19). Simple mode is the default on every
-     phone: a map, the family list, one card per person, Places, Talk and a small SOS. Everything
-     else is still here and comes back with "Hunting tools" in Settings, for that phone only.
-     Nothing is deleted or changed by switching; this only hides and shows. -->
+<!-- ══ 1116 MAP SHELL ══════════════════════════════════════════════════════════════════════
+     One map-first chrome. Pins, trails, measure, radar, 3D, layers, chat and settings stay
+     reachable from the Tools drawer. Classic / ui-v2 / Simple stacking is gone from the map. -->
 <style>
-  body.simple-ui {
-    --ss-e1: var(--v2-e1, #141B1E); --ss-e2: var(--v2-e2, #1D262A);
-    --ss-line: var(--v2-line2, rgba(255,255,255,.16));
-    --ss-ink: var(--v2-ink, #fff); --ss-ink2: var(--v2-ink2, rgba(255,255,255,.88)); --ss-ink3: var(--v2-ink3, rgba(255,255,255,.72));
-    --ss-acc: var(--v2-acc, #A8D66A); --ss-on-acc: var(--v2-on-acc, #0C1113);
-    --ss-warn: var(--v2-chip-warn-ink, #E0A05A); --ss-warn-bg: var(--v2-chip-warn-bg, #33281A);
-    --ss-bad: var(--v2-bad, #FF6B5E);
-    --ss-tap: 56px; --ss-peek: 290px; --ss-low: 76px;
-  }
-  /* Hidden in Simple mode. All of it returns with Hunting tools. */
-  body.simple-ui #topbar, body.simple-ui #map-controls, body.simple-ui #member-sheet,
-  body.simple-ui #rec-fab, body.simple-ui #unread-pin-bubble, body.simple-ui #gps-chip,
-  body.simple-ui #wakelock-indicator, body.simple-ui #radar-controls, body.simple-ui #track-view-bar,
-  body.simple-ui #act-panel, body.simple-ui #instr-panel, body.simple-ui #sky-panel, body.simple-ui #radar-panel { display: none !important; }
-  /* 1041: bigger people pins (56 px, was 44) with bigger initials. Merged bubbles keep their size. */
-  body.simple-ui .mapboxgl-marker:not(.mk-merged):has(> .mk-initials) { width: 56px !important; height: 56px !important; }
-  body.simple-ui .mapboxgl-marker:not(.mk-merged) > .mk-initials { font-size: 18px !important; }
-  body.simple-ui .set-mi[data-k="people"], body.simple-ui .set-mi[data-k="voice"],
-  body.simple-ui .set-mi[data-k="look"], body.simple-ui #set-mi-crew { display: none !important; }
-  #ss-root { display: none; }
-  body.simple-ui #ss-root.on { display: block; }
-  #ss-root, #ss-root button { font-family: var(--v2-txt, system-ui, sans-serif); -webkit-tap-highlight-color: transparent; }
-  #ss-root .ss-round {
-    width: var(--ss-tap); height: var(--ss-tap); border-radius: 50%; border: 1px solid var(--ss-line);
-    background: var(--ss-e1); color: var(--ss-ink); display: flex; align-items: center; justify-content: center;
-    box-shadow: 0 4px 12px rgba(0,0,0,.45); cursor: pointer; padding: 0;
-  }
-  #ss-root .ss-round svg { width: 28px; height: 28px; }
-  #ss-root .ss-round:active { transform: scale(.94); }
-  #ss-root :focus-visible { outline: 3px solid var(--ss-acc); outline-offset: 2px; }
-  #ss-top { position: fixed; top: calc(env(safe-area-inset-top,0px) + 12px); left: 12px; right: 12px; z-index: 160;
-            display: flex; align-items: center; justify-content: space-between; gap: 10px; pointer-events: none; }
-  #ss-top > * { pointer-events: auto; }
-  #ss-topl { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  #ss-circle { height: var(--ss-tap); max-width: calc(100vw - 168px); padding: 0 20px 0 18px; border-radius: 28px; border: 1px solid var(--ss-line);
-               background: var(--ss-e1); color: var(--ss-ink); display: flex; align-items: center; gap: 10px; cursor: pointer;
-               font-family: var(--v2-geo, system-ui, sans-serif); font-weight: 800; font-size: 20px; box-shadow: 0 4px 12px rgba(0,0,0,.45); }
-  #ss-circle span.n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #ss-circle i { width: 11px; height: 11px; border-radius: 50%; background: var(--ss-acc); flex: 0 0 auto; }
-  #ss-circle svg { width: 18px; height: 18px; color: var(--ss-ink3); flex: 0 0 auto; }
-  #ss-rail { position: fixed; right: 12px; bottom: calc(var(--ss-peek) + 16px); z-index: 160; display: flex; flex-direction: column; gap: 12px; }
-  /* 1048: lit while the map is following (everyone, or one person). */
-  #ss-root #ss-follow.on { background: var(--ss-acc); color: var(--ss-on-acc); border-color: var(--ss-acc); }
-  #ss-sos { background: var(--ss-bad) !important; color: #fff !important; border: none !important; font-weight: 800; font-size: 14px; letter-spacing: .04em; position: relative; overflow: hidden; }
-  #ss-sos .f { position: absolute; inset: 0; background: rgba(255,255,255,.35); transform: scaleY(0); transform-origin: bottom; }
-  #ss-sos.hold .f { transform: scaleY(1); transition: transform 2s linear; }
-  #ss-sos b { position: relative; }
-  #ss-sheet { position: fixed; left: 0; right: 0; bottom: 0; height: min(78vh, 640px); z-index: 170;
-              background: var(--ss-e1); color: var(--ss-ink); border-top: 1px solid var(--ss-line); border-radius: 22px 22px 0 0;
-              box-shadow: 0 -8px 26px rgba(0,0,0,.45); transform: translateY(calc(100% - var(--ss-peek)));
-              transition: transform .28s cubic-bezier(.2,.8,.2,1); display: flex; flex-direction: column; }
-  #ss-sheet.open { transform: translateY(0); }
-  /* 1043: swiped all the way down, only the handle stays on screen so the whole map is free. */
-  #ss-sheet.low { transform: translateY(calc(100% - var(--ss-low))); }
-  #ss-rail { transition: bottom .28s cubic-bezier(.2,.8,.2,1); }
-  body:has(#ss-sheet.low) #ss-rail { bottom: calc(var(--ss-low) + 16px); }
-  body.gv-active:has(#ss-sheet.low) #ss-rail { bottom: calc(var(--ss-low) + 124px); }
-  body.gv-active #ss-sheet { bottom: calc(var(--safe-bot, 0px) + 108px); }
-  body.gv-active #ss-rail { bottom: calc(var(--ss-peek) + 124px); }
-  #ss-grab { height: 40px; display: flex; align-items: center; justify-content: center; cursor: grab; flex: 0 0 auto; touch-action: none; }
-  #ss-grab i { width: 64px; height: 7px; border-radius: 4px; background: var(--ss-ink3); }
-  #ss-head { touch-action: none; cursor: grab; }
-  #ss-sheet.dragging { transition: none !important; }
-  #ss-head { display: flex; align-items: center; justify-content: space-between; padding: 0 18px 10px; flex: 0 0 auto; }
-  #ss-head h2 { margin: 0; font-family: var(--v2-geo, system-ui, sans-serif); font-size: 24px; font-weight: 800; color: var(--ss-ink); }
-  #ss-root .ss-pill { height: 48px; padding: 0 18px; border-radius: 24px; border: 1px solid var(--ss-line); background: var(--ss-e2); color: var(--ss-ink);
-                      font-size: 17px; font-weight: 700; display: flex; align-items: center; gap: 8px; cursor: pointer; }
-  #ss-root .ss-pill svg { width: 22px; height: 22px; }
-  #ss-list { overflow-y: auto; flex: 1; padding: 0 10px calc(env(safe-area-inset-bottom,0px) + 12px); }
-  #ss-root .ss-row { display: flex; align-items: center; gap: 14px; padding: 12px 10px; min-height: 80px; border-radius: 16px; cursor: pointer; }
-  #ss-root .ss-row:active, #ss-root .ss-row:hover { background: var(--ss-e2); }
-  #ss-root .ss-av { width: 58px; height: 58px; border-radius: 50%; flex: 0 0 auto; background: #2e7d6b center/cover no-repeat;
-                    display: flex; align-items: center; justify-content: center; font-family: var(--v2-geo, system-ui, sans-serif); font-weight: 800; font-size: 20px; color: #fff; }
-  #ss-root .ss-who { flex: 1; min-width: 0; }
-  #ss-root .ss-name { font-size: 20px; font-weight: 700; color: var(--ss-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #ss-root .ss-name small { color: var(--ss-ink3); font-weight: 600; font-size: 16px; }
-  #ss-root .ss-where { font-size: 17px; color: var(--ss-ink2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #ss-root .ss-where b { color: var(--ss-acc); font-weight: 700; }
-  #ss-root .ss-when { font-size: 15px; color: var(--ss-ink3); margin-top: 1px; }
-  #ss-root .ss-attn { display: inline-block; margin-top: 4px; font-size: 15px; font-weight: 700; color: var(--ss-warn); background: var(--ss-warn-bg); border-radius: 8px; padding: 2px 8px; }
-  #ss-root .ss-batt { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; font-size: 16px; font-weight: 700; color: var(--ss-ink2); font-variant-numeric: tabular-nums; }
-  #ss-root .ss-batt svg { width: 26px; height: 26px; }
-  #ss-root .ss-batt.low { color: var(--ss-bad); }
-  #ss-empty { padding: 18px 12px; font-size: 17px; color: var(--ss-ink2); line-height: 1.5; }
-  #ss-card { display: none; padding: 4px 18px calc(env(safe-area-inset-bottom,0px) + 16px); overflow-y: auto; flex: 1; }
-  #ss-sheet.person #ss-card { display: block; }
-  #ss-sheet.person #ss-list, #ss-sheet.person #ss-head { display: none; }
-  #ss-card .ss-top { display: flex; align-items: center; gap: 16px; }
-  #ss-card .ss-av { width: 76px; height: 76px; font-size: 26px; }
-  #ss-card .ss-name { font-family: var(--v2-geo, system-ui, sans-serif); font-size: 26px; font-weight: 800; }
-  #ss-card .ss-x { margin-left: auto; flex: 0 0 auto; }
-  #ss-root .ss-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 18px; }
-  #ss-root .ss-act { height: 64px; border-radius: 16px; border: 1px solid var(--ss-line); background: var(--ss-e2); color: var(--ss-ink);
-                     font-size: 19px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 10px; cursor: pointer; }
-  #ss-root .ss-act svg { width: 26px; height: 26px; }
-  /* 1045: a press you can see. "Talk to Jax" gave no sign it was touched: no colour change, no
-     buzz. Every Simple-mode button now dips and darkens the instant a finger lands. */
   #ss-root .ss-act, #ss-root .ss-pill, #ss-root .ss-round, #ss-root #ss-circle, #ss-root .ss-row {
     transition: transform .12s ease, filter .12s ease, background-color .12s ease; }
   #ss-root .gl-press { transform: scale(.95) !important; filter: brightness(.78); }
-  #ss-root .ss-act.talk.gl-press { filter: brightness(.72); box-shadow: inset 0 0 0 3px rgba(0,0,0,.25); }
-  #ss-root .ss-row.gl-press { transform: scale(.98) !important; background: var(--ss-e2); filter: none; }
-  #ss-root .ss-act.talk { grid-column: 1 / -1; height: 76px; background: var(--ss-acc); color: var(--ss-on-acc); border: none; font-size: 22px; font-weight: 800; }
-  /* The Hunting tools switch in Settings. */
-  #set-mode-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; margin-bottom: 12px;
-                  border-radius: 14px; border: 1px solid var(--v2-line2, var(--border)); background: var(--v2-e2, var(--bg)); cursor: pointer; }
-  #set-mode-row b { display: block; font-size: 17px; color: var(--v2-ink, var(--text)); }
-  #set-mode-row small { display: block; font-size: 14px; color: var(--v2-ink3, var(--muted)); margin-top: 3px; line-height: 1.4; }
-  #set-mode-pill { flex: 0 0 auto; min-width: 64px; text-align: center; font-size: 15px; font-weight: 800; padding: 8px 12px; border-radius: 20px; background: var(--v2-e1, var(--border)); color: var(--v2-ink2, var(--muted)); }
-  #set-mode-pill.on { background: var(--v2-acc, var(--accent)); color: var(--v2-on-acc, #000); }
-  body.simple-ui #set-panel .set-mi { min-height: 64px; }
-  body.simple-ui #set-panel .set-mi b { font-size: 18px; }
-  body.simple-ui #set-panel .set-mi small { font-size: 14px; }
-  @media (min-width: 900px) {
-    #ss-sheet { left: 16px; right: auto; top: 84px; bottom: 16px; width: 420px; height: auto; transform: none !important; border-radius: 22px; border: 1px solid var(--ss-line); }
-    body.gv-active #ss-sheet { bottom: calc(var(--safe-bot, 0px) + 112px); }
-    #ss-grab { display: none; }
-    #ss-head { padding-top: 16px; }
-    #ss-rail { bottom: 24px !important; }
-    body.gv-active #ss-rail { bottom: 124px !important; }
-  }
-  /* 1046: Simple-style pop-up for "Switch circle" and "Map style" (the old ones looked like Hunting mode). */
-  #ss-pop { position: fixed; inset: 0; z-index: 400; display: none; align-items: flex-end; justify-content: center; }
-  #ss-pop.on { display: flex; }
-  #ss-pop .bd { position: absolute; inset: 0; background: rgba(0,0,0,.5); }
-  #ss-pop .pan { position: relative; width: 100%; max-width: 560px; max-height: 82vh; display: flex; flex-direction: column;
-                 background: var(--ss-e1); color: var(--ss-ink); border: 1px solid var(--ss-line); border-bottom: none;
-                 border-radius: 22px 22px 0 0; box-shadow: 0 -8px 26px rgba(0,0,0,.45);
-                 padding-bottom: calc(env(safe-area-inset-bottom,0px) + 12px); animation: ssPopIn .24s cubic-bezier(.2,.8,.2,1); }
-  @keyframes ssPopIn { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
-  #ss-pop .ph { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 16px 8px 20px; flex: 0 0 auto; }
-  #ss-pop .ph h2 { margin: 0; font-family: var(--v2-geo, system-ui, sans-serif); font-size: 24px; font-weight: 800; color: var(--ss-ink); }
-  #ss-pop .pl { overflow-y: auto; flex: 1; min-height: 0; padding: 0 10px 4px; display: flex; flex-direction: column; gap: 6px; }
-  #ss-pop .ss-row { border: 2px solid transparent; }
-  #ss-pop .ss-where { white-space: normal; }
-  #ss-pop .ss-row.cur { border-color: var(--ss-acc); background: var(--ss-e2); }
-  #ss-pop .ss-av svg { width: 30px; height: 30px; }
-  #ss-pop .ss-av.ic { background: var(--ss-e2); color: var(--ss-acc); border: 1px solid var(--ss-line); }
-  #ss-pop .ss-ok { flex: 0 0 auto; font-size: 15px; font-weight: 800; color: var(--ss-on-acc); background: var(--ss-acc); border-radius: 20px; padding: 5px 12px; }
-  #ss-pop .ss-go { flex: 0 0 auto; width: 26px; height: 26px; color: var(--ss-ink3); }
-  #ss-pop .ss-note { padding: 14px 12px 6px; font-size: 17px; color: var(--ss-ink2); line-height: 1.5; }
-  @media (prefers-reduced-motion: reduce) { #ss-sheet, #ss-sos .f { transition: none !important; } #ss-pop .pan { animation: none; } }
+  #ss-root .ss-row.gl-press { transform: scale(.98) !important; filter: none; }
+  #ss-pop .ss-row.cur { border-color: var(--accent); }
+  #ss-pop .ss-av.ic { background: var(--glass); color: var(--accent); border: 1px solid var(--hair); }
+  #ss-head, #ss-peek { touch-action: none; cursor: grab; }
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="ss-i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></symbol>
@@ -37070,22 +36965,50 @@ window._voiceMod().then(function (m) {
   <symbol id="ss-i-batt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="17" height="10" rx="2"/><line x1="22" y1="11" x2="22" y2="13"/></symbol>
   <symbol id="ss-i-bolt" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
 </svg>
-<div id="ss-root" aria-label="Family map">
+<div id="ss-root" aria-label="GroundLink map">
   <div id="ss-top">
-    <div id="ss-topl">
-      <button class="ss-round" type="button" aria-label="Go to the Home screen" onclick="window._ssHome()"><svg><use href="#ss-i-home"/></svg></button>
-      <button id="ss-circle" type="button" aria-label="Switch circle" onclick="window._ssCircle()"><i></i><span class="n" id="ss-circle-name">Family</span><svg><use href="#ss-i-down"/></svg></button>
-    </div>
-    <button class="ss-round" type="button" aria-label="Settings" onclick="openSettings()"><svg class="licon"><use href="#ic-gear"/></svg></button>
+    <button id="ss-circle" type="button" aria-label="Switch crew" onclick="window._ssCircle()">
+      <span id="ss-crew-avs" aria-hidden="true"></span>
+      <span class="n" id="ss-circle-name">Crew</span>
+      <svg><use href="#ss-i-down"/></svg>
+    </button>
+    <div id="ss-live" role="status"><i></i><span id="ss-live-label">Live</span></div>
   </div>
   <div id="ss-rail">
-    <button class="ss-round" type="button" aria-label="Map style" onclick="window._ssMaps()"><svg class="licon"><use href="#ic-layers"/></svg></button>
-    <button class="ss-round" id="ss-follow" type="button" aria-label="Follow" onclick="window._ssFollowTap()"><svg class="licon"><use href="#ic-target"/></svg></button>
-    <button class="ss-round" id="ss-sos" type="button" aria-label="Hold two seconds to send SOS"><span class="f"></span><b>SOS</b></button>
+    <button class="ss-round" id="ss-locate" type="button" aria-label="Locate me" onclick="window._ssLocate()"><svg class="licon"><use href="#ic-target"/></svg></button>
+    <button class="ss-round" id="ss-follow" type="button" aria-label="Follow" onclick="window._ssFollowTap()"><svg class="licon"><use href="#ic-users"/></svg></button>
+    <button class="ss-round" id="ss-tools" type="button" aria-label="Tools" aria-expanded="false" onclick="window._ssToggleTools()"><svg class="licon"><use href="#ic-layers"/></svg></button>
+    <button class="ss-round" id="ss-sos" type="button" aria-label="SOS" onclick="window._ssSosOpen()"><b>SOS</b></button>
   </div>
-  <div id="ss-sheet">
-    <div id="ss-grab" aria-label="Pull up the family list"><i></i></div>
-    <div id="ss-head"><h2>Family</h2><button class="ss-pill" type="button" onclick="window._ssPlaces()"><svg><use href="#ss-i-home"/></svg>Places</button></div>
+  <div id="ss-tools-drawer" role="dialog" aria-label="Map tools">
+    <div id="ss-tools-grid">
+      <button type="button" onclick="window._ssTool('pins')"><svg class="licon"><use href="#ic-pin"/></svg>Pins</button>
+      <button type="button" onclick="window._ssTool('trail')"><svg class="licon"><use href="#ic-footprints"/></svg>Trail</button>
+      <button type="button" onclick="window._ssTool('measure')"><svg class="licon"><use href="#ic-ruler"/></svg>Measure</button>
+      <button type="button" onclick="window._ssTool('radar')"><svg class="licon"><use href="#ic-radar"/></svg>Radar</button>
+      <button type="button" onclick="window._ssTool('3d')">3D</button>
+      <button type="button" onclick="window._ssTool('layers')"><svg class="licon"><use href="#ic-layers"/></svg>Layers</button>
+    </div>
+    <div id="ss-tools-more">
+      <button type="button" onclick="window._ssTool('chat')"><svg class="licon"><use href="#ic-chat"/></svg>Chat</button>
+      <button type="button" onclick="window._ssTool('settings')"><svg class="licon"><use href="#ic-gear"/></svg>Settings</button>
+      <button type="button" onclick="window._ssTool('home')"><svg><use href="#ss-i-home"/></svg>Home</button>
+    </div>
+  </div>
+  <div id="ss-sos-bar" role="dialog" aria-label="Send SOS">
+    <p>Hold to send SOS to this crew. A tap alone will not send it.</p>
+    <button type="button" id="ss-sos-hold"><span class="f"></span><b>Hold to send SOS</b></button>
+    <button type="button" class="ss-pill" style="margin-top:8px;width:100%;justify-content:center" onclick="window._ssSosClose()">Cancel</button>
+  </div>
+  <div id="ss-sheet" class="peek">
+    <div id="ss-grab" aria-label="Drag the crew sheet"><i></i></div>
+    <div id="ss-stops">
+      <button type="button" data-stop="peek" class="on" onclick="window._ssSetStop('peek')">Peek</button>
+      <button type="button" data-stop="half" onclick="window._ssSetStop('half')">Half</button>
+      <button type="button" data-stop="full" onclick="window._ssSetStop('full')">Full</button>
+    </div>
+    <div id="ss-peek"><b id="ss-peek-count">Crew</b><span id="ss-peek-sum">Waiting for positions</span></div>
+    <div id="ss-head"><h2>Crew</h2><button class="ss-pill" type="button" onclick="window._ssPlaces()"><svg><use href="#ss-i-home"/></svg>Places</button></div>
     <div id="ss-list"></div>
     <div id="ss-card"></div>
   </div>
@@ -37107,13 +37030,7 @@ window._voiceMod().then(function (m) {
   // holds this crew's choice; plain gl_ui_mode is the last one used, read before first paint and
   // as the starting point for a crew this phone has not chosen for yet.
   function crewKey() { return (typeof groupName !== 'undefined' && groupName) ? 'gl_ui_mode:' + groupName : ''; }
-  function isSimple() {
-    try {
-      var k = crewKey(), v = k ? localStorage.getItem(k) : null;
-      if (v == null) v = localStorage.getItem('gl_ui_mode');
-      return v !== 'hunt';
-    } catch (e) { return true; }
-  }
+  function isSimple() { return true; }
   window._isSimpleUi = isSimple;
   function onMap() { var t = $('topbar'); return !!(t && t.style.display && t.style.display !== 'none' && typeof groupName !== 'undefined' && groupName); }
   function ago(ms) { var m = Math.floor(ms / 60000); if (m < 1) return 'just now'; if (m < 60) return m + ' min ago'; var h = Math.floor(m / 60); if (h < 24) return h + (h === 1 ? ' hour ago' : ' hours ago'); var d = Math.floor(h / 24); return d + (d === 1 ? ' day ago' : ' days ago'); }
@@ -37165,39 +37082,53 @@ window._voiceMod().then(function (m) {
     var spd = 0;
     try { spd = Math.round(+window._displaySpeed(r.uid, d) || 0); } catch (e) { spd = Math.round(+d.spd || 0); }
     try { if (typeof window._rowMoved === 'function' && !window._rowMoved(r.uid, d)) spd = 0; } catch (e) {}
-    if (r.mine) where = r.noFix ? 'Waiting for your location' : 'Sharing your location';
+    var key = (r.pres && r.pres.key) || (r.live ? 'live' : 'stale');
+    var moving = false;
+    try { moving = !!(r.live && spd >= 8 && typeof window._rowMoved === 'function' && window._rowMoved(r.uid, d)); } catch (e) { moving = !!(r.live && spd >= 8); }
+    if (r.mine && r.noFix) where = 'Waiting for your location';
     else if (!has) where = 'Location not shared yet';
-    else if (r.live && spd >= 8) where = d.spdH ? 'Driving' : ('Driving · ' + spd + ' mph');
-    else if (place) where = '<b>At ' + esc(place) + '</b>';
-    else {
-      try {
-        var me = window._lastGoodFix || window._lastGPS;
-        if (me && typeof metersApart === 'function') {
-          var mi = metersApart(me.lat, me.lng, lat, lng) / 1609.344;
-          where = mi < 0.1 ? 'Right by you' : ((mi < 10 ? mi.toFixed(1) : Math.round(mi)) + ' mi from you');
-        } else where = 'On the map';
-      } catch (e) { where = 'On the map'; }
-    }
-    if (!r.mine && has) {
-      if (r.pres && r.pres.line) when = r.pres.line;
-      else if (place && d.hereSince && r.live) when = 'Since ' + clock(d.hereSince);
-      else if (r.live) when = 'Updated ' + ago(now - r.ts);
-      else when = 'Last seen ' + ago(now - r.ts);
-    }
-    var acc = (d && d.accuracy) ? ('±' + Math.round(+d.accuracy) + ' ft') : '';
-    if (acc && when) when = when + ' · ' + acc;
-    else if (acc) when = acc;
+    else if (moving) where = d.spdH ? 'Moving' : ('Moving · ' + spd + ' mph');
+    else if (key === 'parked') {
+      var hb = d.hbTs || d.ts || r.ts;
+      var hbAge = Math.max(0, now - hb);
+      var hbStr = hbAge < 90000 ? Math.max(1, Math.round(hbAge / 1000)) + 's' : (Math.round(hbAge / 60000) + 'm');
+      where = (place ? ('Parked at ' + place) : 'Parked') + ' · checked in ' + hbStr + ' ago';
+    } else if (key === 'check' || key === 'lost') {
+      var why = (r.pres && (r.pres.why || r.pres.label)) || 'Check phone';
+      if (/while using|when.?in.?use/i.test(why)) where = 'Check phone · While Using';
+      else if (/low power/i.test(why)) where = 'Check phone · Low Power Mode';
+      else where = 'Check phone';
+    } else if (key === 'stale' || key === 'off' || key === 'nogps') {
+      where = 'Last seen · ' + ago(now - r.ts);
+    } else if (place) where = 'At ' + place;
+    else where = r.mine ? 'Sharing your location' : 'On the map';
+    if (!r.mine && has && r.pres && r.pres.line) when = r.pres.line;
+    var accN = (d && d.accuracy) ? Math.round(+d.accuracy) : 0;
+    var acc = accN ? ('±' + accN + ' ft') : '';
     var chip = String((r.mk && r.mk._chip) || '');
     if (!r.mine && r.pres && (r.pres.key === 'check' || r.pres.key === 'lost')) attn = (r.pres.why || r.pres.label || 'Phone needs attention');
     else if (!r.mine && /check phone/i.test(chip)) attn = 'Phone needs attention';
     var quiet = !r.mine && r.pres && r.pres.key !== 'live' && r.pres.key !== 'parked';
-    return { where: where, when: when, attn: attn, has: has, lat: lat, lng: lng, quiet: quiet, uid: r.uid, name: r.name };
+    var batt = (d && d.batt != null && isFinite(+d.batt)) ? Math.round(+d.batt) : null;
+    var lowBatt = batt != null && batt <= 15 && !d.chg;
+    var poorGps = accN >= 80;
+    var fixSettings = !!(r.pres && (r.pres.key === 'check' || r.pres.key === 'lost'));
+    return { where: where, when: when, attn: attn, has: has, lat: lat, lng: lng, quiet: quiet, uid: r.uid, name: r.name,
+             key: key, moving: moving, spd: spd, acc: acc, accN: accN, batt: batt, lowBatt: lowBatt, poorGps: poorGps, fixSettings: fixSettings, place: place };
   }
   function avatar(r) {
     var src = ''; try { src = window._avatarSrc ? (window._avatarSrc(r.uid) || '') : ''; } catch (e) {}
     var col = (r.mk && r.mk._fillColor) || '#2e7d6b';
     var ini = esc((r.mk && r.mk._initials) || String(r.name).slice(0, 1).toUpperCase());
-    return '<div class="ss-av" style="background-color:' + esc(col) + (src ? ';background-image:url(&quot;' + esc(src) + '&quot;)' : '') + '">' + (src ? '' : ini) + '</div>';
+    return '<div class="ss-av-wrap"><div class="ss-av" style="background-color:' + esc(col) + (src ? ';background-image:url(&quot;' + esc(src) + '&quot;)' : '') + '">' + (src ? '' : ini) + '</div></div>';
+  }
+  function pills(s, r) {
+    var h = '';
+    if (s.lowBatt) h += '<span class="ss-chip bad">' + s.batt + '%</span>';
+    if (s.poorGps && s.acc) h += '<span class="ss-chip">' + esc(s.acc) + '</span>';
+    if (s.fixSettings) h += '<button type="button" class="ss-chip" onclick="event.stopPropagation();openSettings()">Fix Settings</button>';
+    if (s.quiet) h += '<button type="button" class="ss-chip" onclick="event.stopPropagation();window._nudgeMember(\'' + esc(r.uid) + '\',\'' + String(r.name).replace(/['"\\<>]/g, '') + '\')">Ask to reopen</button>';
+    return h ? '<div class="ss-pills">' + h + '</div>' : '';
   }
   function batt(r) {
     var b = r.d && r.d.batt; if (b == null || b === '' || !isFinite(+b)) return '';
@@ -37207,28 +37138,41 @@ window._voiceMod().then(function (m) {
   var lastSig = '', openUid = null;
   function render() {
     var root = $('ss-root'); if (!root) return;
-    var show = isSimple() && onMap();
+    var show = onMap();
     root.classList.toggle('on', show);
+    document.body.classList.toggle('simple-ui', true);
+    document.body.classList.toggle('gl-shell', true);
     if (!show) return;
     try { var cn = $('ss-circle-name'); var g = (typeof _prettyGroup === 'function') ? _prettyGroup(groupName) : groupName; if (cn && cn.textContent !== g) cn.textContent = g; } catch (e) {}
+    var liveEl = $('ss-live'), liveLb = $('ss-live-label');
+    var online = !(window._connOk === false) && navigator.onLine !== false;
+    if (liveEl) liveEl.classList.toggle('off', !online);
+    if (liveLb) liveLb.textContent = online ? 'Live' : 'Offline';
     var rows = people();
+    var movingN = 0, parkedN = 0, checkN = 0;
+    var avs = '';
+    rows.slice(0, 4).forEach(function (r) {
+      var s0 = describe(r);
+      var src = ''; try { src = window._avatarSrc ? (window._avatarSrc(r.uid) || '') : ''; } catch (e) {}
+      var ini = esc((r.mk && r.mk._initials) || String(r.name).slice(0, 1).toUpperCase());
+      avs += '<i data-pres="' + esc(s0.key) + '"' + (src ? ' style="background-image:url(&quot;' + esc(src) + '&quot;)"' : '') + '>' + (src ? '' : ini) + '</i>';
+    });
+    var avBox = $('ss-crew-avs'); if (avBox && avBox.innerHTML !== avs) avBox.innerHTML = avs;
     var html = rows.map(function (r) {
       var s = describe(r);
-      // 1094: two people with the same first name get a line saying which is which.
-      var twin = '';
-      try {
-        if (!r.mine && rows.some(function (o) { return o !== r && !o.mine && window._namesAlike(o.name, r.name); })) {
-          var w = window._whoLine(r.uid, r.d, {}); if (w) twin = '<div class="ss-when">' + esc(w) + '</div>';
-        }
-      } catch (e) {}
-      return '<div class="ss-row" role="button" tabindex="0" data-uid="' + esc(r.uid) + '">' + avatar(r) +
+      if (s.moving) movingN++;
+      else if (s.key === 'parked') parkedN++;
+      else if (s.key === 'check' || s.key === 'lost') checkN++;
+      return '<div class="ss-row" role="button" tabindex="0" data-uid="' + esc(r.uid) + '" data-pres="' + esc(s.key) + '">' + avatar(r) +
         '<div class="ss-who"><div class="ss-name">' + esc(r.name) + (r.mine ? ' <small>(you)</small>' : '') + '</div>' +
-        '<div class="ss-where">' + s.where + '</div>' + (function () { try { var tl = window._tripLine && window._tripLine(r); return tl ? '<div class="ss-where">' + tl + '</div>' : ''; } catch (e) { return ''; } })() + (s.when ? '<div class="ss-when">' + esc(s.when) + '</div>' : '') +
-        twin + (s.attn ? '<div class="ss-attn">⚠ ' + esc(s.attn) + '</div>' : '') +
-        (s.quiet ? '<button type="button" class="ss-reopen" onclick="event.stopPropagation();window._nudgeMember(\'' + esc(r.uid) + '\',\'' + String(r.name).replace(/['"\\<>]/g, '') + '\')">Ask them to reopen</button>' : '') +
-        '</div>' + batt(r) + '</div>';
-    }).join('') || '<div id="ss-empty">Nobody is sharing in this circle yet. Tap the circle name at the top to switch, or open Settings to invite someone.</div>';
+        '<div class="ss-where">' + esc(String(s.where).replace(/<[^>]+>/g, '')) + '</div>' +
+        (function () { try { var tl = window._tripLine && window._tripLine(r); return tl ? '<div class="ss-where">' + tl + '</div>' : ''; } catch (e) { return ''; } })() +
+        '</div>' + pills(s, r) + '</div>';
+    }).join('') || '<div id="ss-empty">Nobody is sharing in this crew yet. Tap the crew name at the top to switch, or open Settings to invite someone.</div>';
     if (html !== lastSig) { lastSig = html; $('ss-list').innerHTML = html; }
+    var pc = $('ss-peek-count'), ps = $('ss-peek-sum');
+    if (pc) pc.textContent = rows.length + (rows.length === 1 ? ' in crew' : ' in crew');
+    if (ps) ps.textContent = movingN + ' moving · ' + parkedN + ' parked · ' + checkN + ' check phone';
     if (openUid) drawCard(openUid);
   }
   function drawCard(uid) {
@@ -37242,16 +37186,27 @@ window._voiceMod().then(function (m) {
     var find = s.has ? '<button class="ss-act" type="button" onclick="window._ssFind(\'' + esc(r.uid) + '\')"><svg><use href="#ss-i-pin"/></svg>Find on map</button>' : '';
     // 1076: Rename for me sits by the name, where it is seen without dragging the card up.
     var rn = !r.mine ? ' <button type="button" onclick="window._renameForMe(\'' + esc(r.uid) + '\')" style="vertical-align:middle;margin-left:6px;padding:4px 10px;font-size:13px;font-weight:700;border-radius:14px;border:1px solid var(--border);background:none;color:var(--text);cursor:pointer">\u270E Nickname</button>' : '';
+    var d = r.d || {};
+    var posTs = (typeof window._positionTs === 'function') ? window._positionTs(d) : (d.fixTs || d.ts || 0);
+    var hbTs = d.hbTs || d.ts || 0;
+    var kv = '<table id="ss-kv"><tbody>' +
+      '<tr><th>Position updated</th><td>' + esc(posTs ? ago(Date.now() - posTs) : '—') + '</td></tr>' +
+      '<tr><th>Last check-in</th><td>' + esc(hbTs ? ago(Date.now() - hbTs) : '—') + '</td></tr>' +
+      '<tr><th>Accuracy</th><td>' + esc(s.acc || '—') + '</td></tr>' +
+      '<tr><th>Battery</th><td>' + esc(s.batt != null ? (s.batt + '%') : '—') + '</td></tr>' +
+      '<tr><th>Status</th><td>' + esc(String(s.where).replace(/<[^>]+>/g, '')) + '</td></tr>' +
+      '</tbody></table>';
+    var follow = s.has ? '<button class="ss-act" type="button" onclick="window._ssFollowPerson(\'' + esc(r.uid) + '\')">Follow</button>' : '';
+    var guide = s.fixSettings ? '<button class="ss-act" type="button" onclick="openSettings()">Settings guide</button>' : '';
+    var reopen = s.quiet ? '<button class="ss-act" type="button" onclick="window._nudgeMember(\'' + esc(r.uid) + '\',\'' + q + '\')">Ask to reopen</button>' : '';
     var h = '<div class="ss-top">' + avatar(r) + '<div style="min-width:0"><div class="ss-name">' + nm + (r.mine ? ' <small>(you)</small>' : '') + rn + '</div>' +
-      '<div class="ss-where" style="font-size:18px">' + s.where + '</div>' + (s.when ? '<div class="ss-when" style="font-size:16px">' + esc(s.when) + '</div>' : '') +
-      (function () { try { var w = r.mine ? '' : window._whoLine(r.uid, r.d, {}); return w ? '<div class="ss-when" style="font-size:15px">' + esc(w) + '</div>' : ''; } catch (e) { return ''; } })() + '</div>' +
-      '<button class="ss-round ss-x" type="button" aria-label="Back to family" onclick="window._ssClosePerson()"><svg><use href="#ss-i-x"/></svg></button></div>' +
-      (s.attn ? '<div class="ss-attn" style="margin-top:14px;font-size:16px">⚠ ' + esc(s.attn) + '</div>' : '') +
-      (s.quiet ? '<button type="button" class="ss-act" onclick="window._nudgeMember(\'' + esc(r.uid) + '\',\'' + q + '\')">Ask them to reopen</button>' : '') +
+      '<div class="ss-where">' + esc(String(s.where).replace(/<[^>]+>/g, '')) + (s.place ? ' · ' + esc(s.place) : '') + '</div></div>' +
+      '<button class="ss-round ss-x" type="button" aria-label="Back to crew" onclick="window._ssClosePerson()"><svg><use href="#ss-i-x"/></svg></button></div>' +
+      kv +
       (function () { try { return window._tripCardHTML ? window._tripCardHTML(r) : ''; } catch (e) { return ''; } })() +
-      ((talk || nav || find) ? '<div class="ss-acts">' + talk + nav + find + '</div>' : '') +
-      (batt(r) ? '<div style="margin-top:14px;display:flex">' + batt(r) + '</div>' : '');
+      '<div class="ss-acts">' + follow + guide + reopen + talk + nav + find + '</div>';
     var c = $('ss-card');
+    if (c) c.setAttribute('data-pres', s.key || '');
     if (c && c._sig !== h) { c._sig = h; c.innerHTML = h; }
   }
   window._ssOpenPerson = function (uid) {
@@ -37260,8 +37215,16 @@ window._voiceMod().then(function (m) {
     drawCard(uid);
     var sh = $('ss-sheet'); if (!sh) return;
     sh.classList.add('person');
-    if (window.innerWidth < 900) { sh.classList.remove('open'); sh.classList.remove('low'); }
+    window._ssSetStop('half');
     window._ssFind(uid);
+  };
+  window._ssFollowPerson = function (uid) {
+    try {
+      if (typeof followUid !== 'undefined' && followUid && typeof stopFollowing === 'function') stopFollowing();
+      var mk = userMarkers[uid];
+      if (typeof window._followUser === 'function') window._followUser(uid, (mk && mk._name) || 'them');
+      else window._ssFind(uid);
+    } catch (e) { window._ssFind(uid); }
   };
   window._ssRefresh = function () { lastSig = ''; try { render(); } catch (e) {} };
   window._ssClosePerson = function () { openUid = null; var sh = $('ss-sheet'); if (sh) sh.classList.remove('person'); };
@@ -37272,9 +37235,8 @@ window._voiceMod().then(function (m) {
       if (!ll || typeof map === 'undefined' || !map) return;
       try { if (typeof followUid !== 'undefined' && followUid && typeof stopFollowing === 'function') stopFollowing(); } catch (e) {}
       try { if (typeof fitAllInterval !== 'undefined' && fitAllInterval && typeof _stopFitAll === 'function') _stopFitAll(); } catch (e) {}
-      var wide = window.innerWidth >= 900;
       map.flyTo({ center: [ll[0], ll[1]], zoom: Math.max(map.getZoom(), 15), duration: 900,
-                  padding: wide ? { top: 80, bottom: 40, left: 460, right: 40 } : { top: 80, bottom: 300, left: 20, right: 20 } });
+                  padding: { top: 80, bottom: 280, left: 20, right: 70 } });
     } catch (e) {}
   };
   window._ssFitAll = function () {
@@ -37285,9 +37247,8 @@ window._voiceMod().then(function (m) {
       if (!pts.length) return;
       var mnx = 180, mny = 90, mxx = -180, mxy = -90;
       pts.forEach(function (p) { mnx = Math.min(mnx, p[0]); mxx = Math.max(mxx, p[0]); mny = Math.min(mny, p[1]); mxy = Math.max(mxy, p[1]); });
-      var wide = window.innerWidth >= 900;
       map.fitBounds([[mnx, mny], [mxx, mxy]], { duration: 900, maxZoom: 15,
-        padding: wide ? { top: 100, bottom: 60, left: 470, right: 100 } : { top: 90, bottom: 320, left: 50, right: 90 } });
+        padding: { top: 90, bottom: 220, left: 50, right: 90 } });
     } catch (e) {}
   };
   // 1048: "Follow doesn't seem to do anything" (Jace, 2026-11-21). Group follow is already on when
@@ -37342,8 +37303,48 @@ window._voiceMod().then(function (m) {
     syncFollowBtn();
   };
   window._ssPlaces = function () { try { window._openPlacesManager(groupName, (typeof _prettyGroup === 'function') ? _prettyGroup(groupName) : groupName); } catch (e) {} };
-  // 1043: Simple mode hides the top bar, and with it EXIT, so there was no way back to Home.
   window._ssHome = function () { var b = $('switch-group-btn'); if (b) b.click(); };
+  window._ssLocate = function () {
+    try {
+      window._followPausedUntil = 0;
+      if (typeof window._chooseFollowMe === 'function') window._chooseFollowMe();
+      else if (typeof window._locateMeTapped === 'function') window._locateMeTapped();
+    } catch (e) {}
+  };
+  window._ssToggleTools = function () {
+    var d = $('ss-tools-drawer'), b = $('ss-tools');
+    if (!d) return;
+    var on = !d.classList.contains('on');
+    d.classList.toggle('on', on);
+    if (b) { b.classList.toggle('on', on); b.setAttribute('aria-expanded', on ? 'true' : 'false'); }
+  };
+  window._ssTool = function (k) {
+    try { window._ssToggleTools(); } catch (e) {}
+    try {
+      if (k === 'pins') { var p = $('pin-hub-btn'); if (p) p.click(); }
+      else if (k === 'trail') { var t = $('breadcrumb-btn'); if (t) t.click(); }
+      else if (k === 'measure') { var m = $('measure-btn'); if (m) m.click(); }
+      else if (k === 'radar' && window._openRadar) window._openRadar();
+      else if (k === '3d' && window._toggle3D) window._toggle3D();
+      else if (k === 'layers') window._ssMaps();
+      else if (k === 'chat') { var c = $('chat-toggle-btn'); if (c) c.click(); }
+      else if (k === 'settings') openSettings();
+      else if (k === 'home') window._ssHome();
+    } catch (e) {}
+  };
+  window._ssSosOpen = function () { var b = $('ss-sos-bar'); if (b) b.classList.add('on'); };
+  window._ssSosClose = function () { var b = $('ss-sos-bar'); if (b) b.classList.remove('on'); };
+  window._ssSetStop = function (st) {
+    var sh = $('ss-sheet'); if (!sh) return;
+    if (st === 'open') st = 'full';
+    if (st === 'low' || st === 'mid') st = (st === 'low' ? 'peek' : 'half');
+    sh.classList.remove('peek', 'half', 'full', 'open', 'low');
+    sh.classList.add(st);
+    if (st === 'full') sh.classList.add('open');
+    if (st === 'peek') sh.classList.add('low');
+    var stops = document.querySelectorAll('#ss-stops button');
+    for (var i = 0; i < stops.length; i++) stops[i].classList.toggle('on', stops[i].getAttribute('data-stop') === st);
+  };
   // 1046: Simple-style pop-up, shared by "Switch circle" and "Map style".
   function pop(title, html) { var p = $('ss-pop'); if (!p) return; $('ss-pop-t').textContent = title; $('ss-pop-l').innerHTML = html; p.classList.add('on'); }
   window._ssPopClose = function () { var p = $('ss-pop'); if (p) p.classList.remove('on'); };
@@ -37406,44 +37407,17 @@ window._voiceMod().then(function (m) {
     if (b && !b.classList.contains('active')) { try { setBaseLayer(b); } catch (e) {} }
   };
   // Hunting tools on/off, for this phone only.
-  function showMode(hunt) {
-    document.body.classList.toggle('simple-ui', !hunt);
-    var p = $('set-mode-pill'); if (p) { p.textContent = hunt ? 'ON' : 'OFF'; p.classList.toggle('on', hunt); }
+  function showMode() {
+    document.body.classList.add('simple-ui', 'gl-shell');
     lastSig = ''; render();
   }
-  window._setUiMode = function (mode, quiet) {
-    var m = mode === 'hunt' ? 'hunt' : 'simple';
-    try { localStorage.setItem('gl_ui_mode', m); var k = crewKey(); if (k) localStorage.setItem(k, m); } catch (e) {}
-    showMode(m === 'hunt');
-    if (quiet) return;
-    try { if (typeof toast === 'function') toast((m === 'hunt' ? 'Hunting tools are on' : 'Simple mode is on') + (groupName ? ' for this crew' : ''), 2200); } catch (e) {}
-    try { window._evt && window._evt('🧭 switched to ' + (mode === 'hunt' ? 'Hunting tools' : 'Simple mode')); } catch (e) {}
-  };
-  window._toggleUiMode = function () { window._setUiMode(isSimple() ? 'hunt' : 'simple'); };
+  window._setUiMode = function () { showMode(); };
+  window._toggleUiMode = function () { showMode(); };
   // 1070: entering a crew puts on that crew's mode. The first time this phone opens a crew
   // since modes became per-crew, say so and let them pick, with the current mode marked.
   window._applyCrewMode = function () {
     var k = crewKey(); if (!k) return;
-    var hunt = !isSimple();
-    try { localStorage.setItem('gl_ui_mode', hunt ? 'hunt' : 'simple'); } catch (e) {}
-    showMode(hunt);
-    var told = 'gl_mode_told:' + groupName;
-    try { if (localStorage.getItem(told)) return; } catch (e) { return; }
-    var g = groupName, tries = 0;
-    // Wait until "What's new" and the location question are out of the way, so this never
-    // opens underneath them.
-    var busy = function () {
-      var vis = function (id) { var e = document.getElementById(id); if (!e) return false; var cs = getComputedStyle(e); return cs.display !== 'none' && cs.visibility !== 'hidden' && e.getBoundingClientRect().width > 0; };   // offsetParent is null for fixed layers
-      var p = $('ss-pop');
-      return vis('whatsnew') || vis('geo-prime') || !!(p && p.classList.contains('on'));
-    };
-    (function wait() {
-      if (groupName !== g) return;
-      if ((!onMap() || busy()) && tries++ < 90) { setTimeout(wait, 2000); return; }
-      if (!onMap() || busy()) return;
-      try { localStorage.setItem(told, '1'); } catch (e) {}
-      window._ssModeIntro();
-    })();
+    showMode();
   };
   window._ssModeIntro = function () {
     var hunt = !isSimple();
@@ -37476,7 +37450,7 @@ window._voiceMod().then(function (m) {
           if (quiet) return;
           var others = (uids || []).filter(function (u) { return u !== userId; });
           if (others.length === 1) { window._ssOpenPerson(others[0]); return; }
-          window._ssClosePerson(); var sh = $('ss-sheet'); if (sh) { sh.classList.remove('low'); sh.classList.add('open'); }
+          window._ssClosePerson(); window._ssSetStop('half');
           return;
         }
         return og.apply(this, arguments);
@@ -37500,17 +37474,15 @@ window._voiceMod().then(function (m) {
   (function () {
     var sh = $('ss-sheet'), g = $('ss-grab'), hd = $('ss-head'); if (!sh || !g) return;
     var drag = null;
-    function peek() { var v = parseFloat(getComputedStyle(sh).getPropertyValue('--ss-peek')); return isFinite(v) ? v : 290; }
-    function closedY() { return Math.max(0, sh.offsetHeight - peek()); }
-    // 1043: a third resting place below the middle one -- tucked away, only the handle showing.
-    function low() { var v = parseFloat(getComputedStyle(sh).getPropertyValue('--ss-low')); return isFinite(v) ? v : 76; }
-    function lowY() { return Math.max(closedY(), sh.offsetHeight - low()); }
-    function state() { return sh.classList.contains('open') ? 'open' : (sh.classList.contains('low') ? 'low' : 'mid'); }
-    function setState(st) { sh.classList.toggle('open', st === 'open'); sh.classList.toggle('low', st === 'low'); }
+    function peekH() { var v = parseFloat(getComputedStyle(sh).getPropertyValue('--ss-peek')); return isFinite(v) ? v : 168; }
+    function halfH() { var v = parseFloat(getComputedStyle(sh).getPropertyValue('--ss-half')); return isFinite(v) ? v : Math.min(window.innerHeight * 0.52, 460); }
+    function peekY() { return Math.max(0, sh.offsetHeight - peekH()); }
+    function halfY() { return Math.max(0, sh.offsetHeight - halfH()); }
+    function state() { return (sh.classList.contains('full') || sh.classList.contains('open')) ? 'full' : (sh.classList.contains('half') ? 'half' : 'peek'); }
+    function setState(st) { window._ssSetStop(st); }
     function start(e) {
-      if (window.innerWidth >= 900) return;
       if (e.target && e.target.closest && e.target.closest('button')) return;
-      var st = state(), y0 = st === 'open' ? 0 : (st === 'low' ? lowY() : closedY());
+      var st = state(), y0 = st === 'full' ? 0 : (st === 'half' ? halfY() : peekY());
       drag = { id: e.pointerId, sy: e.clientY, y0: y0, y: y0, st: st, pts: [{ t: performance.now(), y: e.clientY }], moved: false };
       try { e.currentTarget.setPointerCapture(e.pointerId); } catch (x) {}
     }
@@ -37519,11 +37491,11 @@ window._voiceMod().then(function (m) {
       var dy = e.clientY - drag.sy;
       if (!drag.moved && Math.abs(dy) < 6) return;
       if (!drag.moved) { drag.moved = true; sh.classList.add('dragging'); }
-      var ly = lowY(), y = drag.y0 + dy;
-      if (y < 0) y = y / 3; else if (y > ly) y = ly + (y - ly) / 3;   // a little give past either end
+      var ly = peekY(), y = drag.y0 + dy;
+      if (y < 0) y = y / 3; else if (y > ly) y = ly + (y - ly) / 3;
       drag.pts.push({ t: performance.now(), y: e.clientY }); if (drag.pts.length > 20) drag.pts.shift();
       drag.y = y;
-      sh.style.transform = 'translateY(' + y + 'px)';
+      sh.style.transform = (window.innerWidth >= 900 ? 'translate(-50%, ' + y + 'px)' : 'translateY(' + y + 'px)');
       e.preventDefault();
     }
     function end(e) {
@@ -37531,18 +37503,18 @@ window._voiceMod().then(function (m) {
       var d = drag; drag = null;
       sh.classList.remove('dragging'); sh.style.transform = '';
       // A plain tap: tucked -> middle, middle -> open, open -> middle.
-      if (!d.moved) { if (e && e.type === 'pointerup') setState(d.st === 'mid' ? 'open' : 'mid'); return; }
+      if (!d.moved) { if (e && e.type === 'pointerup') setState(d.st === 'peek' ? 'half' : (d.st === 'half' ? 'full' : 'half')); return; }
       // Speed over the last ~120 ms of the finger's travel, in px per ms. A finger that stopped
       // before letting go reads as 0, so a slow drag settles by position alone.
       var now = performance.now(), pts = d.pts.filter(function (p) { return now - p.t <= 120; }), vy = 0;
       if (pts.length >= 2) { var a = pts[0], b = pts[pts.length - 1]; if (b.t - a.t >= 16) vy = (b.y - a.y) / (b.t - a.t); }
-      var stops = [['open', 0], ['mid', closedY()], ['low', lowY()]], pick = null, k;
-      if (vy < -0.5) { for (k = stops.length - 1; k >= 0; k--) if (stops[k][1] < d.y - 1) { pick = stops[k][0]; break; } if (!pick) pick = 'open'; }
-      else if (vy > 0.5) { for (k = 0; k < stops.length; k++) if (stops[k][1] > d.y + 1) { pick = stops[k][0]; break; } if (!pick) pick = 'low'; }
+      var stops = [['full', 0], ['half', halfY()], ['peek', peekY()]], pick = null, k;
+      if (vy < -0.5) { for (k = stops.length - 1; k >= 0; k--) if (stops[k][1] < d.y - 1) { pick = stops[k][0]; break; } if (!pick) pick = 'full'; }
+      else if (vy > 0.5) { for (k = 0; k < stops.length; k++) if (stops[k][1] > d.y + 1) { pick = stops[k][0]; break; } if (!pick) pick = 'peek'; }
       else { var best = 1e9; stops.forEach(function (p) { var dd = Math.abs(p[1] - d.y); if (dd < best) { best = dd; pick = p[0]; } }); }
       setState(pick);
     }
-    [g, hd].forEach(function (el) {
+    [g, hd, $('ss-peek')].forEach(function (el) {
       if (!el) return;
       el.addEventListener('pointerdown', start);
       el.addEventListener('pointermove', move);
@@ -37570,45 +37542,22 @@ window._voiceMod().then(function (m) {
     ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (t) { root.addEventListener(t, release, { passive: true }); });
     document.addEventListener('scroll', release, { passive: true, capture: true });
   })();
-  // SOS: hold two seconds. A tap alone does nothing, so it can't go off in a pocket.
   (function () {
-    var b = $('ss-sos'), t = null, fired = false; if (!b) return;
+    var b = $('ss-sos-hold'), t = null, fired = false; if (!b) return;
     function stop() { b.classList.remove('hold'); clearTimeout(t); }
     b.addEventListener('pointerdown', function () {
       fired = false; b.classList.add('hold');
-      t = setTimeout(function () { stop(); fired = true; try { sendSOS._ok = true; sendSOS(); } catch (e) {} finally { try { sendSOS._ok = false; } catch (e) {} } }, 2000);
+      t = setTimeout(function () { stop(); fired = true; try { sendSOS._ok = true; sendSOS(); window._ssSosClose(); } catch (e) {} finally { try { sendSOS._ok = false; } catch (e) {} } }, 2000);
     });
-    ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (e) { b.addEventListener(e, stop); });
-    b.addEventListener('click', function () { if (!fired) { try { toast('Hold the SOS button for 2 seconds to send for help', 2600); } catch (e) {} } });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) { b.addEventListener(ev, stop); });
+    b.addEventListener('click', function () { if (!fired) { try { toast('Hold for 2 seconds to send SOS', 2200); } catch (e) {} } });
   })();
-  // The Hunting tools switch, at the top of Settings.
-  function addSwitch() {
-    if ($('set-mode-row')) return;
-    var menu = $('set-menu'); if (!menu || !menu.parentNode) return;
-    var row = document.createElement('div');
-    row.id = 'set-mode-row'; row.setAttribute('role', 'switch'); row.tabIndex = 0;
-    row.onclick = function () { window._toggleUiMode(); };
-    row.innerHTML = '<div><b>Hunting tools</b><small>Turn on for the full map: pins, tracks, layers, measuring, radar. Off keeps GroundLink simple. This crew only, on this phone.</small></div><span id="set-mode-pill"></span>';
-    menu.parentNode.insertBefore(row, menu);
-    var p = $('set-mode-pill'); var on = !isSimple(); p.textContent = on ? 'ON' : 'OFF'; p.classList.toggle('on', on);
-  }
   function start() {
-    document.body.classList.toggle('simple-ui', isSimple());
-    wrapSheet(); addSwitch(); render();
+    document.body.classList.add('simple-ui', 'gl-shell');
+    wrapSheet(); render();
     var simpleTick = function () { if (document.hidden) return; try { wrapSheet(); render(); } catch (e) {} };
     setInterval(simpleTick, 4000);
     document.addEventListener('visibilitychange', simpleTick);
-    // Tell a phone that was using the full app, once, where everything went.
-    try {
-      if (isSimple() && !localStorage.getItem('gl_simple_seen')) {
-        var tries = 0;
-        var iv = setInterval(function () {
-          tries++;
-          if (onMap()) { clearInterval(iv); try { localStorage.setItem('gl_simple_seen', '1'); toast('GroundLink is in Simple mode now. Settings, then Hunting tools, brings back the full map.', 6000); } catch (e) {} }
-          else if (tries > 90) clearInterval(iv);
-        }, 2000);
-      }
-    } catch (e) {}
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
