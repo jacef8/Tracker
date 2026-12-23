@@ -157,7 +157,7 @@ window._timedOnValue = function (orig) {
 <!-- Mapbox -->
 <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet" />
 <script src="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js"></script>
-<script src="/js/gl-honesty.js?v=1117"></script>
+<script src="/js/gl-honesty.js?v=1118"></script>
 
 <!-- Firebase -->
 <script type="module">
@@ -381,10 +381,11 @@ window._timedOnValue = function (orig) {
   } catch (e) { console.warn('auth init', e); }
 </script>
 
-<link rel="stylesheet" href="/css/app.css?v=1117" />
+<link rel="stylesheet" href="/css/app.css?v=1118" />
 </head>
 <body>
-<script>/* 1116: one map-first shell. Set before first paint so the old toolbar never flashes. */try{document.body.classList.add('simple-ui','gl-shell')}catch(e){}</script>
+<script>/* 1116: one map-first shell. Set before first paint so the old toolbar never flashes. */try{document.body.classList.add('simple-ui','gl-shell')}catch(e){}
+try{var _ua=navigator.userAgent||'';if(/iPhone|iPod|iPad/i.test(_ua)||(/Macintosh/i.test(_ua)&&(navigator.maxTouchPoints||0)>1)||(window.Capacitor&&Capacitor.getPlatform&&Capacitor.getPlatform()==='ios'))document.documentElement.classList.add('ios-wk')}catch(e){}</script>
 
 <!-- ═══ LINE-ICON SPRITE — one 2px-stroke family, inherits currentColor ═══ -->
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
@@ -2942,7 +2943,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1117;
+var APP_BUILD = 1118;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -3908,6 +3909,15 @@ function _camFollowFrame(marker, lng, lat) {
           if (_jump < 90) { _cl = _cc.lng + (lng - _cc.lng) * _k; _ca = _cc.lat + (lat - _cc.lat) * _k; }
         }
         window._camSmooth = { uid: marker._uid, t: _cn, lng: _cl, lat: _ca };
+        // 1118: iOS WKWebView flashes the WebGL canvas on every camera write. Skip a
+        // follow-frame jump when the remaining move is well under a pixel and the
+        // heading is already locked, so a still pin does not keep restaging the map.
+        try {
+          var _pc = map.project(map.getCenter()), _pt = map.project([_cl, _ca]);
+          var _dpx = Math.hypot(_pt.x - _pc.x, _pt.y - _pc.y);
+          var _brgOk = !_hu || Math.abs((map.getBearing() || 0) - window._lastHeading) < 0.4;
+          if (_dpx < 0.6 && _brgOk) return;
+        } catch (_ce) {}
         if (_hu) map.jumpTo(_pad ? { center: [_cl, _ca], bearing: window._lastHeading, padding: _pad }
                                  : { center: [_cl, _ca], bearing: window._lastHeading });
         else if (_pad) map.jumpTo({ center: [_cl, _ca], padding: _pad });
@@ -7836,6 +7846,11 @@ window._ringCss = (function () {
       '50%{box-shadow:0 0 0 8px rgba(0,230,118,0),0 2px 10px rgba(0,0,0,.5)}}' +
       '@keyframes glRingStale{0%,100%{box-shadow:0 0 0 0 rgba(224,160,90,.6),0 2px 10px rgba(0,0,0,.5)}' +
       '50%{box-shadow:0 0 0 8px rgba(224,160,90,0),0 2px 10px rgba(0,0,0,.5)}}' +
+      // 1118: pulsing box-shadow on a DOM marker over WebGL restages the canvas on iOS
+      // WKWebView every frame. Android is fine with the pulse; iPhone keeps a still ring.
+      'html.ios-wk .mk-ring-live{animation:none;box-shadow:0 0 0 3px rgba(0,230,118,.45),0 2px 10px rgba(0,0,0,.5)}' +
+      'html.ios-wk .mk-ring-stale{animation:none;box-shadow:0 0 0 3px rgba(224,160,90,.5),0 2px 10px rgba(0,0,0,.5)}' +
+      'html.ios-wk .mk-cell.live::after,html.ios-wk .mk-cell.alert::after,html.ios-wk .mk-cell.stale::after{animation:none;opacity:1}' +
       // Outline, not box-shadow: the status rings already own box-shadow, and an amber collar
       // sitting outside a green or red ring says "hunting AND reporting" in one glance.
       '.mk-hunt{outline:3px solid #f0a500;outline-offset:3px}' +
@@ -8039,19 +8054,21 @@ function _updateMarkerSpeed(el, data, isLive, uid) {
   if (!s) return;
   var mv = (isLive !== false) ? window._motionOf(uid, data) : null;
   if (_shouldShowSpeed(uid, data, isLive)) {
-    s.textContent = (mv ? mv.icon + ' ' : '') + window._displaySpeed(uid, data) + ' mph';
-    s.style.display = 'block';
+    var _st = (mv ? mv.icon + ' ' : '') + window._displaySpeed(uid, data) + ' mph';
+    if (s.textContent !== _st) s.textContent = _st;
+    if (s.style.display !== 'block') s.style.display = 'block';
     return;
   }
   // Below the driving threshold the chip vanished entirely, so walking read the same as
   // standing still. Name it, without a number -- "3 mph" on foot is noise, and the number is
   // what turned a rough reading into a claim.
   if (mv && mv.label !== 'Driving') {
-    s.textContent = mv.icon + ' ' + mv.label;
-    s.style.display = 'block';
+    var _sl = mv.icon + ' ' + mv.label;
+    if (s.textContent !== _sl) s.textContent = _sl;
+    if (s.style.display !== 'block') s.style.display = 'block';
     return;
   }
-  s.style.display = 'none';
+  if (s.style.display !== 'none') s.style.display = 'none';
 }
 function initials(name) {
   return name.trim().split(/\s+/).map(w => w[0]).join('').substring(0, 2).toUpperCase();
@@ -8189,6 +8206,8 @@ window._applyMarkerAvatar = function (uid) {
     var ini = el.querySelector('.mk-initials');
     var merged = window._markerGroupMembers && window._markerGroupMembers[uid] && window._markerGroupMembers[uid].length > 1;
     var src = merged ? '' : window._avatarSrc(uid);
+    if (mk._avaSrc === src && mk._avaMerged === !!merged) return;
+    mk._avaSrc = src; mk._avaMerged = !!merged;
     if (src) {
       el.style.backgroundImage = 'url("' + src + '")';
       el.style.backgroundSize = 'cover';
@@ -17084,7 +17103,7 @@ function initMap() {
       // On dragEND, not dragstart, so a tap that wobbles cannot switch it off by accident.
       if (followUid && followUid === userId && typeof stopFollowing === 'function') {
         stopFollowing();
-        toast('Follow off — tap locate to re-centre', 2400);
+        toast('Follow off — tap Me to re-centre', 2400);
       }
       // Was `if (!fitAllInterval) return;` -- which skipped the whole teardown whenever the
       // camera loop was running WITHOUT that interval set. The drag then only paused it, and it
@@ -17093,7 +17112,8 @@ function initMap() {
       // loud when group follow was actually the thing being switched off.
       var _wasOn = !!fitAllInterval;
       _stopFitAll();
-      if (_wasOn) toast('Group follow off — tap locate to re-centre', 2600);
+      if (_wasOn) toast('Crew follow off — tap Crew to re-centre', 2600);
+      try { window._ssSyncRail && window._ssSyncRail(); } catch (_sr) {}
     } catch (_e) {}
   });
   // Pinch-zoom / rotate are user interaction too — pause auto-recenter so the gesture isn't
@@ -21133,14 +21153,16 @@ function listenUsers() {
           window._applyMarkerAvatar(uid);
         } catch (e) {}
         if (el) {
-          el.style.backgroundColor = fillColor;   // NOT the `background` shorthand: that resets
-                                                  // background-image and wiped the profile photo
-                                                  // on every position update.
-          el.style.borderColor  = borderColor;
-          try { var _t = el.querySelector('.mk-tail'); if (_t) _t.style.borderTopColor = borderColor; } catch (e) {}
+          // 1118: identical 1 Hz snapshots used to rewrite these styles even when nothing
+          // changed. iOS WKWebView restages the WebGL canvas under the marker layer on
+          // each write; Android does not. Skip a write that would leave the pin looking
+          // exactly as it already does.
+          if (el.style.backgroundColor !== fillColor) el.style.backgroundColor = fillColor;
+          if (el.style.borderColor !== borderColor) el.style.borderColor = borderColor;
+          try { var _t = el.querySelector('.mk-tail'); if (_t && _t.style.borderTopColor !== borderColor) _t.style.borderTopColor = borderColor; } catch (e) {}
           try { window._applyMarkerAvatar(uid); } catch (e) {}
           if (el.style.opacity !== (userMarkers[uid]._soloOpacity || opacity)) el.style.opacity = userMarkers[uid]._soloOpacity || opacity;
-          el.style.color        = textColor;
+          if (el.style.color !== textColor) el.style.color = textColor;
           _updateMarkerSpeed(el, data, isLive || isMine, uid);
           _updateMarkerAge(el, isLive, isMine, ageMin, data.hidden, data.noGps);
           _updateMarkerDev(el, data.dev);
@@ -32535,6 +32557,7 @@ window._followUser = function(uid, name) {
   }
   doFollow(true);
   followInterval = setInterval(function(){ if (!document.hidden) doFollow(false); }, 3000);
+  try { window._ssSyncRail && window._ssSyncRail(); } catch (e) {}
 };
 
 
@@ -32780,6 +32803,7 @@ function stopFollowing() {
   btn.style.color       = '';
   btn.style.borderColor = '';
   btn.style.boxShadow   = '';
+  try { window._ssSyncRail && window._ssSyncRail(); } catch (e) {}
 }
 
 // ── Locate-button flyout (Follow Me / Show Group) ──────────────────
@@ -32867,6 +32891,7 @@ function _stopFitAll() {
   if (b && !(typeof followUid !== 'undefined' && followUid)) {
     b.style.background = ''; b.style.color = ''; b.style.borderColor = ''; b.style.boxShadow = '';
   }
+  try { window._ssSyncRail && window._ssSyncRail(); } catch (e) {}
 }
 // Smoothly track the whole group: ease the map CENTER to the group's framing every tick
 // (so it glides instead of lurching), and only change ZOOM when the spread has drifted
@@ -32903,7 +32928,11 @@ function _gfPublish(center, zoom, force) {
       if (dpx < GF_CENTER_DEADZONE_PX) c = prev.center;   // noise, not movement — stay put
     } catch (e) {}
   }
+  var same = prev && prev.center && c
+    && prev.center.lng === c.lng && prev.center.lat === c.lat
+    && prev.zoom === zoom;
   window._gfTarget = { center: c, zoom: zoom };
+  if (!same) window._gfSettled = false;
   window._gfStartLoop();
 }
 // Hold whatever zoom the camera is already heading for. Reading map.getZoom() fresh each tick
@@ -34025,8 +34054,34 @@ function _gfLoop() {
     if (document.visibilityState !== 'visible') return;
     var c = map.getCenter(), z = map.getZoom();
     var dLng = t.center.lng - c.lng, dLat = t.center.lat - c.lat, dz = t.zoom - z;
-    // Close to home: settle exactly and stop nudging, so a stationary group is still.
-    if (Math.abs(dLng) < 1e-7 && Math.abs(dLat) < 1e-7 && Math.abs(dz) < 0.006) return;
+    // 1118: settle on SCREEN pixels, not 1e-7 degrees. Headless measurement on a still
+    // two-person crew: after the fit, _gfLoop kept calling jumpTo ~8 times a second while
+    // the centre crawled by fractions of a pixel. Android composites that; iOS WKWebView
+    // flashes the WebGL canvas on every camera write, which is the remaining iPhone jitter.
+    var _dpx = 99;
+    try {
+      var _pa = map.project(c), _pb = map.project([t.center.lng, t.center.lat]);
+      _dpx = Math.hypot(_pb.x - _pa.x, _pb.y - _pa.y);
+    } catch (_pe) {
+      _dpx = (Math.abs(dLng) + Math.abs(dLat)) * 1e6;
+    }
+    // Zoom used to be written only when |dz| >= 0.01, while settle required |dz| < 0.008.
+    // A leftover 0.0096 zoom gap therefore never closed and jumpTo ran every frame forever
+    // — measured on a still crew at 390×844: zoom stuck at 15.2718 vs target 15.2814,
+    // ~20 jumpTo/s, centre already inside a pixel. Snap that remainder and stop.
+    if (_dpx < 0.75 && Math.abs(dz) < 0.02) {
+      // Snap at most once. A jumpTo that lands 0.1 px off used to snap again every
+      // frame, which is the iPhone canvas flash this settle was meant to stop.
+      if (!window._gfSettled) {
+        window._gfSettled = true;
+        if (_dpx > 0.08 || Math.abs(dz) > 0.001) {
+          window._gfCamDriving = true;
+          try { map.jumpTo({ center: [t.center.lng, t.center.lat], zoom: t.zoom }); } finally { window._gfCamDriving = false; }
+        }
+      }
+      return;
+    }
+    window._gfSettled = false;
     // One smoothing constant for both, so they arrive together rather than one finishing first.
     // At 60fps this closes ~95% of the gap in about a second and a half. 0.085 got there in
     // well under a second, which read as smooth but hurried -- the camera should feel like it
@@ -34036,7 +34091,7 @@ function _gfLoop() {
     // Only write a zoom while one is actually being closed. Omitting the key leaves the zoom
     // untouched and fires no zoom events, which is the difference between a map that restages
     // itself every frame and one that just pans.
-    if (Math.abs(dz) >= 0.01) opts.zoom = z + dz * k;
+    if (Math.abs(dz) >= 0.002) opts.zoom = z + dz * k;
     window._gfCamDriving = true;
     try { map.jumpTo(opts); } finally { window._gfCamDriving = false; }
   } catch (e) {}
@@ -34046,7 +34101,7 @@ window._gfStartLoop = function () {
   window._gfLoopOn = true;
   requestAnimationFrame(_gfLoop);
 };
-window._gfStopLoop = function () { window._gfLoopOn = false; window._gfTarget = null; };
+window._gfStopLoop = function () { window._gfLoopOn = false; window._gfTarget = null; window._gfSettled = false; };
 function _gfEase(opts) {
   try {
     // No settle margin. A margin means the next tick is skipped and the camera stands still
@@ -34081,7 +34136,8 @@ window._fitAllTapped = function() {
   if (btn) { btn.style.background = '#1f6feb'; btn.style.color = '#fff'; btn.style.borderColor = '#1f6feb'; btn.style.boxShadow = '0 0 15px rgba(31,111,235,0.6)'; }
   // Tick often + ease smoothly so the group view glides instead of lurching every few seconds.
   fitAllInterval = setInterval(function() { _groupFollowTick(false); }, GROUP_TICK_MS);
-  toast('Following the group — tap locate to stop', 2800);
+  toast('Following the crew — tap Crew to stop', 2800);
+  try { window._ssSyncRail && window._ssSyncRail(); } catch (e) {}
 };
 
 // dragstart wired inside initMap() below
@@ -36975,9 +37031,9 @@ window._voiceMod().then(function (m) {
     <div id="ss-live" role="status"><i></i><span id="ss-live-label">Live</span></div>
   </div>
   <div id="ss-rail">
-    <button class="ss-round" id="ss-locate" type="button" aria-label="Locate me" onclick="window._ssLocate()"><svg class="licon"><use href="#ic-target"/></svg></button>
-    <button class="ss-round" id="ss-follow" type="button" aria-label="Follow" onclick="window._ssFollowTap()"><svg class="licon"><use href="#ic-users"/></svg></button>
-    <button class="ss-round" id="ss-tools" type="button" aria-label="Tools" aria-expanded="false" onclick="window._ssToggleTools()"><svg class="licon"><use href="#ic-layers"/></svg></button>
+    <button class="ss-round" id="ss-locate" type="button" aria-label="Center on me" aria-pressed="false" onclick="window._ssLocate()"><svg class="licon"><use href="#ic-target"/></svg><span class="ss-lab">Me</span></button>
+    <button class="ss-round" id="ss-follow" type="button" aria-label="Show crew" aria-pressed="false" onclick="window._ssFollowTap()"><svg class="licon"><use href="#ic-users"/></svg><span class="ss-lab">Crew</span></button>
+    <button class="ss-round" id="ss-tools" type="button" aria-label="Tools" aria-expanded="false" onclick="window._ssToggleTools()"><svg class="licon"><use href="#ic-layers"/></svg><span class="ss-lab">Tools</span></button>
     <button class="ss-round" id="ss-sos" type="button" aria-label="SOS" onclick="window._ssSosOpen()"><b>SOS</b></button>
   </div>
   <div id="ss-tools-drawer" role="dialog" aria-label="Map tools">
@@ -37008,7 +37064,7 @@ window._voiceMod().then(function (m) {
       <button type="button" data-stop="full" onclick="window._ssSetStop('full')">Full</button>
     </div>
     <div id="ss-peek"><b id="ss-peek-count">Crew</b><span id="ss-peek-sum">Waiting for positions</span></div>
-    <div id="ss-head"><h2>Crew</h2><button class="ss-pill" type="button" onclick="window._ssPlaces()"><svg><use href="#ss-i-home"/></svg>Places</button></div>
+    <div id="ss-head"><h2>Crew</h2><button class="ss-pill" type="button" onclick="window._gfOpenPicker()">Picks</button><button class="ss-pill" type="button" onclick="window._ssPlaces()"><svg><use href="#ss-i-home"/></svg>Places</button></div>
     <div id="ss-list"></div>
     <div id="ss-card"></div>
   </div>
@@ -37174,6 +37230,7 @@ window._voiceMod().then(function (m) {
     if (pc) pc.textContent = rows.length + (rows.length === 1 ? ' in crew' : ' in crew');
     if (ps) ps.textContent = movingN + ' moving · ' + parkedN + ' parked · ' + checkN + ' check phone';
     if (openUid) drawCard(openUid);
+    try { syncRailBtns(); } catch (e) {}
   }
   function drawCard(uid) {
     var r = people().filter(function (x) { return x.uid === uid; })[0];
@@ -37257,26 +37314,40 @@ window._voiceMod().then(function (m) {
   //   not following            -> follow everyone
   //   following, map moved     -> back to everyone (the pause from a pan/pinch is cleared)
   //   following, map untouched -> stop following
-  function following() { return !!((typeof fitAllInterval !== 'undefined' && fitAllInterval) || (typeof followUid !== 'undefined' && followUid)); }
-  function syncFollowBtn() { var b = $('ss-follow'); if (b) b.classList.toggle('on', following()); }
-  setInterval(syncFollowBtn, 700);
-  // 1049: "it should still give you options to follow me or follow group" (Jace). The button opens
-  // a short Simple-style list instead of guessing which one you meant.
   function isGrp() { return !!(typeof fitAllInterval !== 'undefined' && fitAllInterval); }
   function isOne() { return (typeof followUid !== 'undefined' && followUid) || null; }
+  function syncRailBtns() {
+    var loc = $('ss-locate'), fol = $('ss-follow');
+    var me = !!(isOne() && isOne() === userId);
+    var grp = isGrp();
+    if (loc) {
+      loc.classList.toggle('on', me);
+      loc.setAttribute('aria-pressed', me ? 'true' : 'false');
+      loc.setAttribute('aria-label', me ? 'Following you — tap to stop' : 'Center on me');
+    }
+    if (fol) {
+      fol.classList.toggle('on', grp);
+      fol.setAttribute('aria-pressed', grp ? 'true' : 'false');
+      fol.setAttribute('aria-label', grp ? 'Following crew — tap to stop' : 'Show crew');
+    }
+  }
+  window._ssSyncRail = syncRailBtns;
+  setInterval(syncRailBtns, 700);
+  // 1118: Me and Crew are locks, not mystery icons. One tap starts the lock, a second tap
+  // (or a manual pan) releases it. Follow-my-picks stays on the crew sheet.
   window._ssFollowTap = function () {
-    var me = isOne() === userId, grp = isGrp(), other = isOne() && !me;
-    var row = function (k, ic, name, sub, on) {
-      return '<div class="ss-row' + (on ? ' cur' : '') + '" onclick="window._ssPickFollow(\'' + k + '\')"><div class="ss-av ic"><svg class="licon"><use href="#' + ic + '"/></svg></div>' +
-             '<div class="ss-who"><div class="ss-name">' + name + '</div><div class="ss-where">' + sub + '</div></div>' + (on ? '<span class="ss-ok">On</span>' : '') + '</div>';
-    };
-    var pk = grp && !!window._gfPicksActive();
-    var pn = window._gfPicks().length;
-    var h = row('me', 'ic-target', 'Follow me', 'Keep the map on you as you move', me) +
-            row('all', 'ic-users', 'Follow everyone', 'Keep the whole family in view', grp && !pk) +
-            row('picks', 'ic-users', 'Follow my picks', pn ? 'Just the ' + pn + (pn === 1 ? ' person' : ' people') + ' you chose. Tap to change' : 'Choose a few people to keep in view', pk);
-    if (me || grp || other) h += row('stop', 'ic-x', 'Stop following', 'Leave the map where it is', false);
-    pop('Follow', h);
+    try {
+      if (isGrp()) {
+        if (typeof _stopFitAll === 'function') _stopFitAll();
+        toast('Crew follow off', 1400);
+      } else {
+        if (isOne() && typeof stopFollowing === 'function') stopFollowing();
+        window._gfSetMode('all');
+        window._followPausedUntil = 0; window._groupFollowUserZoomed = false; window._groupFollowOutOfViewSince = null;
+        window._fitAllTapped();
+      }
+    } catch (e) {}
+    syncRailBtns();
   };
   window._ssPickFollow = function (k) {
     window._ssPopClose();
@@ -37286,30 +37357,37 @@ window._voiceMod().then(function (m) {
         if (isGrp() && typeof _stopFitAll === 'function') _stopFitAll();
         toast('Stopped following', 1600);
       } else if (k === 'me') {
-        if (isOne() && typeof stopFollowing === 'function') stopFollowing();   // re-start = re-centre on you
-        window._followPausedUntil = 0;
-        window._locateMeTapped();
-        if (isOne() === userId) toast('Following you', 1600);
+        window._ssLocate();
       } else if (k === 'picks') {
         window._gfOpenPicker();
       } else if (k === 'all') {
-        window._gfSetMode('all');
-        if (isOne() && typeof stopFollowing === 'function') stopFollowing();
-        window._followPausedUntil = 0; window._groupFollowUserZoomed = false; window._groupFollowOutOfViewSince = null;
-        if (isGrp()) { try { _groupFollowTick(true); } catch (e) {} } else window._fitAllTapped();
-        if (isGrp()) toast('Following everyone', 1600);
+        if (!isGrp()) window._ssFollowTap();
+        else { try { _groupFollowTick(true); } catch (e) {} }
       }
     } catch (e) {}
-    syncFollowBtn();
+    syncRailBtns();
   };
   window._ssPlaces = function () { try { window._openPlacesManager(groupName, (typeof _prettyGroup === 'function') ? _prettyGroup(groupName) : groupName); } catch (e) {} };
   window._ssHome = function () { var b = $('switch-group-btn'); if (b) b.click(); };
   window._ssLocate = function () {
     try {
       window._followPausedUntil = 0;
-      if (typeof window._chooseFollowMe === 'function') window._chooseFollowMe();
-      else if (typeof window._locateMeTapped === 'function') window._locateMeTapped();
+      var meOn = !!(typeof followUid !== 'undefined' && followUid && followUid === userId);
+      if (meOn) {
+        if (typeof stopFollowing === 'function') stopFollowing();
+        toast('Follow off', 1400);
+      } else {
+        try { if (typeof followUid !== 'undefined' && followUid && typeof stopFollowing === 'function') stopFollowing(); } catch (e) {}
+        try { if (typeof fitAllInterval !== 'undefined' && fitAllInterval && typeof _stopFitAll === 'function') _stopFitAll(); } catch (e) {}
+        if (window._lastGPS || (typeof userMarkers !== 'undefined' && userId && userMarkers[userId])) {
+          if (typeof window._followUser === 'function') window._followUser(userId, 'you');
+          else if (typeof window._locateMeTapped === 'function') window._locateMeTapped();
+        } else if (typeof window._locateMeTapped === 'function') {
+          window._locateMeTapped();
+        }
+      }
     } catch (e) {}
+    try { window._ssSyncRail && window._ssSyncRail(); } catch (e2) {}
   };
   window._ssToggleTools = function () {
     var d = $('ss-tools-drawer'), b = $('ss-tools');
