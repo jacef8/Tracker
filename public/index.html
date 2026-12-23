@@ -157,7 +157,7 @@ window._timedOnValue = function (orig) {
 <!-- Mapbox -->
 <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet" />
 <script src="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js"></script>
-<script src="/js/gl-honesty.js?v=1115"></script>
+<script src="/js/gl-honesty.js?v=1116"></script>
 
 <!-- Firebase -->
 <script type="module">
@@ -381,7 +381,7 @@ window._timedOnValue = function (orig) {
   } catch (e) { console.warn('auth init', e); }
 </script>
 
-<link rel="stylesheet" href="/css/app.css?v=1115" />
+<link rel="stylesheet" href="/css/app.css?v=1116" />
 </head>
 <body>
 <script>/* 1040: Simple mode is the default; set before first paint so the full toolbar never flashes. */try{if(localStorage.getItem('gl_ui_mode')!=='hunt')document.body.classList.add('simple-ui')}catch(e){}</script>
@@ -2942,7 +2942,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1115;
+var APP_BUILD = 1116;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -7881,17 +7881,27 @@ window._ringCss = (function () {
 function _applyHunt(el, on) {
   try { if (el && el.classList) el.classList[on ? 'add' : 'remove']('mk-hunt'); } catch (e) {}
 }
+window._accCircleSig = window._accCircleSig || {};
 window._syncAccuracyCircle = function (uid, data) {
   try {
     if (!map || !uid || !data || typeof data.lat !== 'number') return;
+    if (typeof _styleReady === 'function' && !_styleReady()) return;
     var accFt = +data.accuracy || 0;
     var id = 'acc-' + uid;
     var poor = accFt >= 80;
     if (!poor) {
+      // Heartbeats re-render every marker. Removing a layer that is already gone still
+      // walks the style and, on iPhone, can flash the WebGL canvas.
       if (map.getLayer(id)) map.removeLayer(id);
       if (map.getSource(id)) map.removeSource(id);
+      delete window._accCircleSig[uid];
       return;
     }
+    // Same spot and radius: do not re-upload the polygon. A redundant setData forces a
+    // full canvas redraw; on iOS WKWebView that reads as the map flashing about once a
+    // second while the DOM pin keeps gliding.
+    var sig = data.lng.toFixed(6) + ',' + data.lat.toFixed(6) + ',' + Math.round(accFt);
+    if (window._accCircleSig[uid] === sig && map.getSource(id) && map.getLayer(id)) return;
     var m = accFt / 3.28084;
     var pts = [], n = 32, cos = Math.cos(data.lat * Math.PI / 180) || 1;
     for (var i = 0; i <= n; i++) {
@@ -7904,6 +7914,7 @@ window._syncAccuracyCircle = function (uid, data) {
       map.addSource(id, { type: 'geojson', data: geo });
       map.addLayer({ id: id, type: 'fill', source: id, paint: { 'fill-color': '#58a6ff', 'fill-opacity': 0.12 } });
     }
+    window._accCircleSig[uid] = sig;
   } catch (e) {}
 };
 function _applyRing(el, cls) {
@@ -20970,7 +20981,7 @@ function listenUsers() {
         try { if (userMarkers[uid]._el) userMarkers[uid]._el.__uid = uid; } catch (e) {}   // and lets the chip helpers see whose marker this is
         userMarkers[uid]._fillColor = fillColor;
         userMarkers[uid]._soloOpacity = (_pres.key === 'stale' || _pres.key === 'off') ? '0.55' : '1';
-        try { el.style.opacity = userMarkers[uid]._soloOpacity; } catch (e) {}
+        try { if (el.style.opacity !== userMarkers[uid]._soloOpacity) el.style.opacity = userMarkers[uid]._soloOpacity; } catch (e) {}
         userMarkers[uid]._borderShorthand = isMine ? ('4px solid ' + borderColor) : ('3px solid ' + borderColor);
         userMarkers[uid]._ringClass = ringClass;
         userMarkers[uid]._huntOn = isHunting;
@@ -21072,7 +21083,7 @@ function listenUsers() {
         const el = userMarkers[uid]._el || userMarkers[uid].getElement();
         userMarkers[uid]._fillColor = fillColor;
         userMarkers[uid]._soloOpacity = (_pres.key === 'stale' || _pres.key === 'off') ? '0.55' : '1';
-        try { el.style.opacity = userMarkers[uid]._soloOpacity; } catch (e) {}
+        try { if (el && el.style.opacity !== userMarkers[uid]._soloOpacity) el.style.opacity = userMarkers[uid]._soloOpacity; } catch (e) {}
         userMarkers[uid]._borderShorthand = isMine ? ('4px solid ' + borderColor) : ('3px solid ' + borderColor);
         userMarkers[uid]._ringClass = ringClass;
         userMarkers[uid]._huntOn = isHunting;
@@ -21112,7 +21123,7 @@ function listenUsers() {
           el.style.borderColor  = borderColor;
           try { var _t = el.querySelector('.mk-tail'); if (_t) _t.style.borderTopColor = borderColor; } catch (e) {}
           try { window._applyMarkerAvatar(uid); } catch (e) {}
-          el.style.opacity      = opacity;
+          if (el.style.opacity !== (userMarkers[uid]._soloOpacity || opacity)) el.style.opacity = userMarkers[uid]._soloOpacity || opacity;
           el.style.color        = textColor;
           _updateMarkerSpeed(el, data, isLive || isMine, uid);
           _updateMarkerAge(el, isLive, isMine, ageMin, data.hidden, data.noGps);
@@ -22785,6 +22796,8 @@ function clearTrailLayer(uid) {
   if (map.getSource(lid+'-stops')) map.removeSource(lid+'-stops');
   delete trailSources[uid];
   delete trailBaseCoords[uid];
+  try { if (window._trailDrawSig) delete window._trailDrawSig[uid]; } catch (e) {}
+  try { if (window._trailTipSig) delete window._trailTipSig[uid]; } catch (e) {}
 }
 
 // Where along a trail did someone actually STOP? A breadcrumb line alone can't say: a person
@@ -22923,6 +22936,10 @@ window._updateTrailTip = function (uid, lng, lat) {
   // 1005: a group bubble is drawn at the middle of the group, not where this person is. The
   // line ends at the person, or welding it to the bubble cuts most of it off.
   try { var _gmk = userMarkers[uid]; if (_gmk && _gmk._mergedOval && _gmk._ll) { lng = _gmk._ll[0]; lat = _gmk._ll[1]; } } catch (e) {}
+  window._trailTipSig = window._trailTipSig || {};
+  var _tipSig = lng.toFixed(6) + ',' + lat.toFixed(6);
+  if (window._trailTipSig[uid] === _tipSig) return;
+  window._trailTipSig[uid] = _tipSig;
   // Same truncate-at-the-pin rule as the full render — see _weldToTip. A single recorded point
   // (996: the turn-on spot) runs straight to the dot.
   const coords = base.length < 2 ? base.concat([[lng, lat]]) : _weldToTip(base, [lng, lat]);
@@ -23182,22 +23199,27 @@ function _renderTrailLines() {
       _ensureStopIcon();
 
       if (map.getSource(lid)) {
-        map.getSource(lid).setData(geojson);
-        // Update paint for live/stale state changes
-        if (map.getLayer(lid)) {
-          map.setPaintProperty(lid, 'line-color', color);
-          map.setPaintProperty(lid, 'line-opacity', lineOpacity);
-          map.setPaintProperty(lid, 'line-width', lineWidth);
+        window._trailDrawSig = window._trailDrawSig || {};
+        var _drawSig = JSON.stringify(geojson) + '|' + JSON.stringify(stopsGeo) + '|' + color + '|' + lineOpacity + '|' + lineWidth;
+        if (window._trailDrawSig[uid] !== _drawSig) {
+          window._trailDrawSig[uid] = _drawSig;
+          map.getSource(lid).setData(geojson);
+          // Update paint for live/stale state changes
+          if (map.getLayer(lid)) {
+            map.setPaintProperty(lid, 'line-color', color);
+            map.setPaintProperty(lid, 'line-opacity', lineOpacity);
+            map.setPaintProperty(lid, 'line-width', lineWidth);
+          }
+          if (map.getLayer(lid+'-case')) {
+            map.setPaintProperty(lid+'-case', 'line-width', caseWidth);
+            map.setPaintProperty(lid+'-case', 'line-opacity', caseOpacity);
+          }
+          if (map.getLayer(lid+'-dots')) {
+            map.setPaintProperty(lid+'-dots', 'circle-color', color);
+            map.setPaintProperty(lid+'-dots', 'circle-opacity', dotOpacity);
+          }
+          if (map.getSource(lid+'-stops')) map.getSource(lid+'-stops').setData(stopsGeo);
         }
-        if (map.getLayer(lid+'-case')) {
-          map.setPaintProperty(lid+'-case', 'line-width', caseWidth);
-          map.setPaintProperty(lid+'-case', 'line-opacity', caseOpacity);
-        }
-        if (map.getLayer(lid+'-dots')) {
-          map.setPaintProperty(lid+'-dots', 'circle-color', color);
-          map.setPaintProperty(lid+'-dots', 'circle-opacity', dotOpacity);
-        }
-        if (map.getSource(lid+'-stops')) map.getSource(lid+'-stops').setData(stopsGeo);
       } else {
         map.addSource(lid, { type: 'geojson', data: geojson });
 
@@ -30144,10 +30166,17 @@ window._roadFill = function (pts) {
     var a = pts[i - 1], b = pts[i];
     var key = _roadKey(a, b);
     if (_roadGap(a, b) && !window._roadCache[key] && typeof _roadRoute === 'function') {
-      try {
-        var local = _roadRoute(a.lng, a.lat, b.lng, b.lat);
-        if (local && local.length > 2) window._roadCache[key] = local;
-      } catch (e) {}
+      window._roadMissAt = window._roadMissAt || {};
+      // A miss used to retry the local graph on every trail rebuild. After 1115 those
+      // rebuilds coalesced at 180 ms, so a driving gap with no match kept calling
+      // querySourceFeatures and hitching the iPhone canvas while the pin glided.
+      if (!(window._roadMissAt[key] && Date.now() - window._roadMissAt[key] < 8000)) {
+        try {
+          var local = _roadRoute(a.lng, a.lat, b.lng, b.lat);
+          if (local && local.length > 2) window._roadCache[key] = local;
+          else window._roadMissAt[key] = Date.now();
+        } catch (e) { window._roadMissAt[key] = Date.now(); }
+      }
     }
     var r = _roadGap(a, b) ? window._roadCache[key] : null;
     if (r && r.length > 2) {
