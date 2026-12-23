@@ -157,7 +157,7 @@ window._timedOnValue = function (orig) {
 <!-- Mapbox -->
 <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet" />
 <script src="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js"></script>
-<script src="/js/gl-honesty.js?v=1118"></script>
+<script src="/js/gl-honesty.js?v=1119"></script>
 
 <!-- Firebase -->
 <script type="module">
@@ -381,7 +381,7 @@ window._timedOnValue = function (orig) {
   } catch (e) { console.warn('auth init', e); }
 </script>
 
-<link rel="stylesheet" href="/css/app.css?v=1118" />
+<link rel="stylesheet" href="/css/app.css?v=1119" />
 </head>
 <body>
 <script>/* 1116: one map-first shell. Set before first paint so the old toolbar never flashes. */try{document.body.classList.add('simple-ui','gl-shell')}catch(e){}
@@ -2521,6 +2521,20 @@ try{var _ua=navigator.userAgent||'';if(/iPhone|iPod|iPad/i.test(_ua)||(/Macintos
       <div style="display:flex;align-items:center;gap:10px"><svg class="licon" style="color:var(--accent);flex-shrink:0"><use href="#ic-pin"/></svg><div><div style="font-size:14px;font-weight:600;color:var(--text)">Share my location</div><div style="font-size:11px;color:var(--muted);margin-top:2px">Turn off to stay in the room &amp; chat, but hide your spot on the map</div></div></div>
       <span id="set-location-pill" style="font-size:11px;font-weight:800;padding:4px 10px;border-radius:20px;background:var(--border);color:var(--muted);white-space:nowrap">ON</span>
     </div>
+    <div id="set-stale-row" style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:8px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px">
+        <div style="display:flex;align-items:center;gap:10px"><svg class="licon" style="color:var(--accent);flex-shrink:0"><use href="#ic-history"/></svg><div><div style="font-size:14px;font-weight:600;color:var(--text)">Hide inactive pins</div><div style="font-size:11px;color:var(--muted);margin-top:2px">Pins older than this stay off the map and out of Crew / Picks framing until that person updates. Default 72 hours.</div></div></div>
+        <span id="set-stale-pill" style="font-size:11px;font-weight:800;padding:4px 10px;border-radius:20px;background:#13361f;color:#3fb950;white-space:nowrap">72 HOURS</span>
+      </div>
+      <div id="set-stale-choices" style="display:flex;flex-wrap:wrap;gap:6px">
+        <button type="button" data-k="6h" onclick="window._setStaleCutoff('6h')">6 hours</button>
+        <button type="button" data-k="12h" onclick="window._setStaleCutoff('12h')">12 hours</button>
+        <button type="button" data-k="24h" onclick="window._setStaleCutoff('24h')">24 hours</button>
+        <button type="button" data-k="72h" onclick="window._setStaleCutoff('72h')">72 hours</button>
+        <button type="button" data-k="7d" onclick="window._setStaleCutoff('7d')">7 days</button>
+        <button type="button" data-k="never" onclick="window._setStaleCutoff('never')">Never (show all)</button>
+      </div>
+    </div>
     <!-- Private device: keeps sharing (so it still shows on YOUR map and in your own device
          list) but nobody else sees it, in any room. Sits right under "Share my location"
          because the two are easily confused: that one stops sharing entirely, this one only
@@ -2711,7 +2725,7 @@ try{var _ua=navigator.userAgent||'';if(/iPhone|iPod|iPad/i.test(_ua)||(/Macintos
     people: [function () { var el = q('#account-friends'); return el && el.parentElement; },
              '#account-muted-section', '#account-pin-muted-section'],
     notif: [row('_setToggleAlerts'), '#notif-types'],
-    location: [row('_setToggleLocation'), row('_setToggleSpeed'), row('_setToggleAnnounceJoin'), row('_setToggleBatterySaver'),
+    location: [row('_setToggleLocation'), '#set-stale-row', row('_setToggleSpeed'), row('_setToggleAnnounceJoin'), row('_setToggleBatterySaver'),
                row('_setToggleHistory'), row('_setToggleScreen'), row('_setToggleHunt'), '#set-bglocation-row', '#set-bgtrack-row'],
     voice: [row('_setToggleVoice'), '#set-autochannel-row', '#set-caraudio-row', '#account-devices-section',
             '#set-devlisten-row', '#set-hearothers-row', '#set-secdevall-row', '#set-secdevsolo-row'],
@@ -2943,7 +2957,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1118;
+var APP_BUILD = 1119;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -7696,6 +7710,101 @@ window._motionOf = function (uid, data) {
   } catch (e) { return null; }
 };
 
+// 1119: hide pins whose last LOCATION (fixTs || ts) is older than this cutoff.
+// Default 72h. "Never" shows every pin again. Your own live fix is never hidden.
+window._STALE_CUTOFFS = [
+  { k: '6h', ms: 6 * 3600 * 1000, label: '6 hours', short: '6h' },
+  { k: '12h', ms: 12 * 3600 * 1000, label: '12 hours', short: '12h' },
+  { k: '24h', ms: 24 * 3600 * 1000, label: '24 hours', short: '24h' },
+  { k: '72h', ms: 72 * 3600 * 1000, label: '72 hours', short: '72h' },
+  { k: '7d', ms: 7 * 86400 * 1000, label: '7 days', short: '7d' },
+  { k: 'never', ms: 0, label: 'Never (show all)', short: 'all' }
+];
+window._staleCutoffKey = function () {
+  try {
+    var k = localStorage.getItem('gl_stale_cutoff');
+    if (k === '3d') k = '72h';
+    if (k && window._STALE_CUTOFFS.some(function (c) { return c.k === k; })) return k;
+  } catch (e) {}
+  return '72h';
+};
+window._staleCutoffChoice = function () {
+  var k = window._staleCutoffKey();
+  for (var i = 0; i < window._STALE_CUTOFFS.length; i++) if (window._STALE_CUTOFFS[i].k === k) return window._STALE_CUTOFFS[i];
+  return window._STALE_CUTOFFS[3];
+};
+window._staleCutoffMs = function () { return window._staleCutoffChoice().ms; };
+window._staleCutoffLabel = function () { return window._staleCutoffChoice().label; };
+window._isStaleDisregarded = function (uid, data) {
+  try {
+    if (typeof userId !== 'undefined' && uid && uid === userId) return false;
+    try { if (uid && window._isMyOwnUid && window._isMyOwnUid(uid)) return false; } catch (e) {}
+    var cut = window._staleCutoffMs();
+    if (!cut) return false;
+    var ts = window._positionTs(data || {});
+    if (!ts) return false;
+    return (Date.now() - ts) > cut;
+  } catch (e) { return false; }
+};
+window._memberSnapData = function (uid) {
+  try { if (typeof userMarkers !== 'undefined' && userMarkers[uid] && userMarkers[uid]._data) return userMarkers[uid]._data; } catch (e) {}
+  try { var s = window._roomLiveSnap || {}; if (s[uid]) return s[uid]; } catch (e) {}
+  return null;
+};
+window._dropStaleMapBits = function (uid) {
+  try { if (typeof clearTrailLayer === 'function') clearTrailLayer(uid); } catch (e) {}
+  try {
+    if (typeof map !== 'undefined' && map && uid) {
+      var id = 'acc-' + uid, lineId = id + '-line';
+      if (map.getLayer(lineId)) map.removeLayer(lineId);
+      if (map.getLayer(id)) map.removeLayer(id);
+      if (map.getSource(id)) map.removeSource(id);
+    }
+    if (window._accCircleSig) delete window._accCircleSig[uid];
+  } catch (e) {}
+};
+window._applyMapPadding = function () {
+  if (window._ssSheetDragging) return;
+  try { if (typeof window._applyChromePadding === 'function') window._applyChromePadding(); } catch (e) {}
+};
+window._setStaleCutoff = function (k) {
+  var ok = window._STALE_CUTOFFS.some(function (c) { return c.k === k; });
+  if (!ok) k = '72h';
+  try { localStorage.setItem('gl_stale_cutoff', k); } catch (e) {}
+  try { if (typeof _syncSettings === 'function') _syncSettings(); } catch (e) {}
+  try { if (typeof window._reprocessUsers === 'function') window._reprocessUsers(); } catch (e) {}
+  try { if (typeof _renderTrailLines === 'function') _renderTrailLines(); } catch (e) {}
+  try { if (window._ssRefresh) window._ssRefresh(); } catch (e) {}
+  try { if (typeof fitAllInterval !== 'undefined' && fitAllInterval && typeof _groupFollowTick === 'function') _groupFollowTick(true); } catch (e) {}
+  try { window._applyMapPadding(); } catch (e) {}
+  try { toast('Inactive pins: ' + window._staleCutoffLabel(), 1800); } catch (e) {}
+};
+window._cycleStaleCutoff = function () {
+  var keys = window._STALE_CUTOFFS.map(function (c) { return c.k; });
+  var i = keys.indexOf(window._staleCutoffKey());
+  window._setStaleCutoff(keys[(i + 1) % keys.length]);
+};
+window._openStaleCutoffPicker = function () {
+  try {
+    var cur = window._staleCutoffKey();
+    var h = window._STALE_CUTOFFS.map(function (c) {
+      var on = c.k === cur;
+      return '<div class="ss-row' + (on ? ' cur' : '') + '" onclick="window._setStaleCutoff(\'' + c.k + '\'); window._ssPopClose && window._ssPopClose(); try{closeSettings()}catch(e){}">' +
+        '<div class="ss-who"><div class="ss-name">' + c.label + '</div><div class="ss-where">' +
+        (c.k === 'never' ? 'Show every pin, including month-old locations' : ('Hide pins older than ' + c.label.toLowerCase() + ' from the map and from Crew / Picks framing')) +
+        '</div></div>' + (on ? '<span class="ss-ok">On</span>' : '') + '</div>';
+    }).join('');
+    if (window._ssPopClose && document.getElementById('ss-pop')) {
+      var p = document.getElementById('ss-pop');
+      document.getElementById('ss-pop-t').textContent = 'Hide inactive pins';
+      document.getElementById('ss-pop-l').innerHTML = h;
+      p.classList.add('on');
+    } else {
+      window._cycleStaleCutoff();
+    }
+  } catch (e) { try { window._cycleStaleCutoff(); } catch (x) {} }
+};
+
 // ══ SPEED, CROSS-CHECKED AGAINST GROUND COVERED ═════════════════════════════
 // The reported speed is the phone's Doppler reading. It runs high, and nothing ever checked it
 // against the only independent evidence available: how far the dot actually moved. Measured
@@ -7908,7 +8017,9 @@ window._syncAccuracyCircle = function (uid, data) {
     try { pres = window._presenceOf ? window._presenceOf(uid, data) : null; } catch (e) {}
     var checkPhone = !!(pres && (pres.key === 'check' || pres.key === 'lost'));
     var poor = accFt >= 80 || checkPhone;
-    if (!poor) {
+    var staleOff = false;
+    try { staleOff = !!(window._isStaleDisregarded && window._isStaleDisregarded(uid, data)); } catch (e) {}
+    if (!poor || staleOff) {
       // Heartbeats re-render every marker. Removing a layer that is already gone still
       // walks the style and, on iPhone, can flash the WebGL canvas.
       if (map.getLayer(lineId)) map.removeLayer(lineId);
@@ -10510,6 +10621,21 @@ function _syncSettings() {
     if (_dnp) { _dnp.textContent = _deviceLabel() || 'phone'; _dnp.title = 'This device is shown as "' + (_deviceLabel() || 'phone') + '"'; }
   } catch (e) {}
   _setPill('set-speed-pill', _shareSpeed());
+  try {
+    var _sc = window._staleCutoffChoice ? window._staleCutoffChoice() : { k: '72h', label: '72 hours' };
+    var _sp = document.getElementById('set-stale-pill');
+    if (_sp) {
+      _sp.textContent = String(_sc.label || '72 hours').toUpperCase();
+      _sp.style.background = _sc.k === 'never' ? 'var(--border)' : '#13361f';
+      _sp.style.color = _sc.k === 'never' ? 'var(--muted)' : '#3fb950';
+    }
+    document.querySelectorAll('#set-stale-choices button').forEach(function (b) {
+      var on = b.getAttribute('data-k') === _sc.k;
+      b.style.background = on ? 'var(--accent)' : 'transparent';
+      b.style.color = on ? '#06221f' : 'var(--text)';
+      b.style.borderColor = on ? 'var(--accent)' : 'var(--border)';
+    });
+  } catch (e) {}
   _setPill('set-announce-pill', _announceJoinOn());
   _setPill('set-battsaver-pill', window._batterySaver !== false);
   _setPill('set-voice-pill', _voiceEnabled());
@@ -16899,6 +17025,7 @@ function initMap() {
   var _applyChromePadding = window._applyChromePadding = function () {
     try {
       if (!map) return;
+      if (window._ssSheetDragging) return;
       map.setPadding(_followPadding());
       // Same floor as _zoomForBounds, enforced on the map so a two-finger pinch-out cannot
       // strand the camera in the band where it refuses to pan.
@@ -20770,9 +20897,14 @@ function listenUsers() {
                                      (window._isHiddenForAll && window._isHiddenForAll(uid)));
       const _hiddenFromMap = !isMine && ((window._isPrivateOther && window._isPrivateOther(uid, data)) ||
                                          (_hiddenRaw && window._peekUid !== uid));
-      if (_hiddenFromMap && userMarkers[uid]) {
-        console.log('[GL-debug] removing marker (hide-from-map toggle is ON for this uid):', uid);
+      var _staleOff = false;
+      try { _staleOff = !isMine && !!(window._isStaleDisregarded && window._isStaleDisregarded(uid, data)); } catch (e) {}
+      if ((_hiddenFromMap || _staleOff) && userMarkers[uid]) {
+        console.log('[GL-debug] removing marker (' + (_staleOff ? 'inactive pin cutoff' : 'hide-from-map toggle is ON') + '):', uid);
         userMarkers[uid].remove(); delete userMarkers[uid]; delete window._prevGroupOf[uid];
+        try { window._dropStaleMapBits(uid); } catch (e) {}
+      } else if (_staleOff) {
+        try { window._dropStaleMapBits(uid); } catch (e) {}
       }
       // LIVE means the POSITION is fresh, not that the app is alive. data.ts is bumped by the
       // heartbeat regardless of whether any fix arrived, so keying off it showed a stale
@@ -20951,7 +21083,7 @@ function listenUsers() {
       const opacity     = '1';   // solid always; stale is said with the ring colour and the age chip
       const textColor   = '#000000'; // all colors are vivid enough for black text
 
-      if (hasGps && !_hiddenFromMap && !userMarkers[uid]) {
+      if (hasGps && !_hiddenFromMap && !_staleOff && !userMarkers[uid]) {
         console.log('[GL-debug] creating fresh marker for:', uid, data.name);
         const el = document.createElement('div');
         Object.assign(el.style, {
@@ -21732,6 +21864,7 @@ function listenUsers() {
     // Riding together / standing right next to each other — merge into one dot + badge
     // now that every marker for this snapshot has an up-to-date _ll.
     try { _updateMarkerGrouping(); } catch (e) {}
+    try { if (window._ssRefresh) window._ssRefresh(); } catch (e) {}
 
     // Just back from the background with group follow on (the resume window is open): the forced
     // tick the visibilitychange handler ran saw the dots where they WERE -- this snapshot had not
@@ -21757,7 +21890,12 @@ function listenUsers() {
     // twice, and since that function TOGGLES group-follow, the second call would immediately
     // cancel what the first one just started.
     if (map && groupName && window._firstFixRoom !== groupName) {
-      var _anyGps = Object.values(users).some(function (u) { return !u.noGps && (u.lat !== 0 || u.lng !== 0); });
+      var _anyGps = Object.keys(users).some(function (uid) {
+        var u = users[uid] || {};
+        if (u.noGps || !(u.lat !== 0 || u.lng !== 0)) return false;
+        try { if (uid !== userId && window._isStaleDisregarded && window._isStaleDisregarded(uid, u)) return false; } catch (e) {}
+        return true;
+      });
       if (_anyGps) {
         window._firstFixRoom = groupName;
         try {
@@ -23133,6 +23271,12 @@ function _renderTrailLines() {
 
     Object.entries(allTrails).forEach(([uid, pts]) => {
       const lid = `trail-${uid}`;
+      try {
+        if (uid !== userId && window._isStaleDisregarded) {
+          var _sd = (window._memberSnapData && window._memberSnapData(uid)) || {};
+          if (window._isStaleDisregarded(uid, _sd)) { clearTrailLayer(uid); return; }
+        }
+      } catch (e) {}
 
       // Points inside the on-map draw window, oldest first. This bounds the LINE, not the
       // record — Location History holds the full day.
@@ -33276,6 +33420,13 @@ window._groupFollowExcluded = function (id) {
   try { if (localStorage.getItem('gl_gf_excl_' + id) === '1') return true; } catch (e) { return false; }
   // 1082: following a chosen few. Everyone not picked is left out of the fit (still on the map).
   try { var pk = window._gfPicksActive(); if (pk && !pk[id]) return true; } catch (e) {}
+  // 1119: inactive pins stay off Crew / Picks framing even when they are in the crew or picked.
+  try {
+    if (id && id !== userId && window._isStaleDisregarded) {
+      var _sd = (window._memberSnapData && window._memberSnapData(id)) || {};
+      if (window._isStaleDisregarded(id, _sd)) return true;
+    }
+  } catch (e) {}
   return false;
 };
 // 1082: "select a few people in the crew to follow" (Jace, 2026-11-25). Per crew, on this device:
@@ -33542,8 +33693,17 @@ function _followPadding() {
       }
       var sh = document.getElementById('ss-sheet');
       if (sh) {
-        var rs = sh.getBoundingClientRect();
-        if (rs.height > 0 && rs.top < window.innerHeight) bottom = (window.innerHeight - rs.top) + 12;
+        // 1119: while the sheet is being dragged, keep the last settled padding so the
+        // WebGL map is not restaged on every pointermove.
+        if (window._ssSheetDragging && window._ssSettledSheetBottom != null) {
+          bottom = window._ssSettledSheetBottom;
+        } else {
+          var rs = sh.getBoundingClientRect();
+          if (rs.height > 0 && rs.top < window.innerHeight) {
+            bottom = (window.innerHeight - rs.top) + 12;
+            window._ssSettledSheetBottom = bottom;
+          }
+        }
       }
     } else {
       var r = document.getElementById('topbar').getBoundingClientRect();
@@ -33747,6 +33907,7 @@ function _groupFollowTick(force) {
       // invisible point. Confirmed from device diag: gfPts=3 with only one dot on screen.
       if (window._isMemberHidden && window._isMemberHidden(uid)) { if (_dbgR) _dbgR.push(_nm + ':hidden-by-you'); return; }
       if (window._isHiddenForAll && window._isHiddenForAll(uid)) { if (_dbgR) _dbgR.push(_nm + ':hidden-for-all'); return; }
+      try { if (uid !== userId && window._isStaleDisregarded && window._isStaleDisregarded(uid, u)) { if (_dbgR) _dbgR.push(_nm + ':inactive'); return; } } catch (e) {}
       // Judge "active for the fit" by the HEARTBEAT ts (not fixTs — a resting device stops getting
       // GPS locks), and use the WIDE resting window: resting members' heartbeats can legitimately
       // be an hour+ old while their dot is still shown, and the camera must frame what the map
@@ -33775,6 +33936,10 @@ function _groupFollowTick(force) {
     // members are normally deleted from userMarkers, but this can't rely on render order.)
     if (window._isMemberHidden && window._isMemberHidden(uid)) { if (_dbgR) _dbgR.push(_mNm + ':hidden-by-you(mk)'); return; }
     if (window._isHiddenForAll && window._isHiddenForAll(uid)) { if (_dbgR) _dbgR.push(_mNm + ':hidden-for-all(mk)'); return; }
+    try {
+      var _mkd = (userMarkers[uid] && userMarkers[uid]._data) || ((window._memberSnapData && window._memberSnapData(uid)) || {});
+      if (uid !== userId && window._isStaleDisregarded && window._isStaleDisregarded(uid, _mkd)) { if (_dbgR) _dbgR.push(_mNm + ':inactive(mk)'); return; }
+    } catch (e) {}
     try {
       var mk = userMarkers[uid];
       var ll = mk.getLngLat();
@@ -33843,7 +34008,17 @@ function _groupFollowTick(force) {
     }
   } catch (e) {}
   window._gfLastPts = pts.length;   // surfaced in diag so "it only zoomed to me" is measurable
-  if (!pts.length) return false;
+  if (!pts.length) {
+    // 1119: everyone else is older than the inactive-pin cutoff. Frame you if you have a
+    // real fix; never zoom to 0,0 and never throw.
+    try {
+      if (window._lastGPS && isFinite(window._lastGPS.lat) && isFinite(window._lastGPS.lng) && (window._lastGPS.lat || window._lastGPS.lng)) {
+        pts = [[window._lastGPS.lng, window._lastGPS.lat]];
+        ptsUids = [userId || null];
+      }
+    } catch (e) {}
+    if (!pts.length) return false;
+  }
   // Everyone standing together (the merged-dot case) makes a degenerate bounding box, which
   // cameraForBounds handles poorly — it can land the cluster off-centre. Treat "all within
   // ~40m" as a single point and just centre on it, which is what the user means by
@@ -33928,7 +34103,7 @@ function _groupFollowTick(force) {
       var _off = !_havePad || ['top', 'bottom', 'left', 'right'].some(function (k) {
         return Math.abs((_havePad[k] || 0) - _pad[k]) > 1;
       });
-      if (_off) map.setPadding(_pad);
+      if (_off && !window._ssSheetDragging) map.setPadding(_pad);
     } catch (e) {}
   }
   try {
@@ -37010,7 +37185,8 @@ window._voiceMod().then(function (m) {
   #ss-root .ss-row.gl-press { transform: scale(.98) !important; filter: none; }
   #ss-pop .ss-row.cur { border-color: var(--accent); }
   #ss-pop .ss-av.ic { background: var(--glass); color: var(--accent); border: 1px solid var(--hair); }
-  #ss-head, #ss-peek { touch-action: none; cursor: grab; }
+  #ss-head, #ss-peek, #ss-grab { touch-action: none; cursor: grab; }
+  #ss-sheet.dragging, #ss-sheet.dragging #ss-head, #ss-sheet.dragging #ss-peek, #ss-sheet.dragging #ss-grab { cursor: grabbing; }
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="ss-i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></symbol>
@@ -37057,12 +37233,7 @@ window._voiceMod().then(function (m) {
     <button type="button" class="ss-pill" style="margin-top:8px;width:100%;justify-content:center" onclick="window._ssSosClose()">Cancel</button>
   </div>
   <div id="ss-sheet" class="peek">
-    <div id="ss-grab" aria-label="Drag the crew sheet"><i></i></div>
-    <div id="ss-stops">
-      <button type="button" data-stop="peek" class="on" onclick="window._ssSetStop('peek')">Peek</button>
-      <button type="button" data-stop="half" onclick="window._ssSetStop('half')">Half</button>
-      <button type="button" data-stop="full" onclick="window._ssSetStop('full')">Full</button>
-    </div>
+    <div id="ss-grab" role="button" tabindex="0" aria-label="Drag or tap to resize the crew sheet"><i></i></div>
     <div id="ss-peek"><b id="ss-peek-count">Crew</b><span id="ss-peek-sum">Waiting for positions</span></div>
     <div id="ss-head"><h2>Crew</h2><button class="ss-pill" type="button" onclick="window._gfOpenPicker()">Picks</button><button class="ss-pill" type="button" onclick="window._ssPlaces()"><svg><use href="#ss-i-home"/></svg>Places</button></div>
     <div id="ss-list"></div>
@@ -37107,15 +37278,16 @@ window._voiceMod().then(function (m) {
   function people() {
     var byName = {}, out = [];
     var me = String(userName || '').trim().toLowerCase();
-    Object.keys(userMarkers || {}).forEach(function (uid) {
-      var mk = userMarkers[uid]; if (!mk) return;
-      var d = mk._data || {};
+    function consider(uid, d, mk) {
+      d = d || {};
       if (d.hidden && uid !== userId) return;
-      var nm = mk._name || d.name || 'Member';
+      try { if (window._isPrivateOther && window._isPrivateOther(uid, d)) return; } catch (e) {}
+      try { if (window._isMemberHidden && window._isMemberHidden(uid) && uid !== userId) return; } catch (e) {}
+      var nm = (mk && mk._name) || d.name || 'Member';
       var key = String(nm).trim().toLowerCase();
       var mine = (uid === userId) || (me && key === me);
       if (mine) key = '~me';
-      var ts = (typeof window._positionTs === 'function') ? window._positionTs(d) : (d.fixTs || d.ts || mk._ts || 0);
+      var ts = (typeof window._positionTs === 'function') ? window._positionTs(d) : (d.fixTs || d.ts || (mk && mk._ts) || 0);
       var pres = null; try { pres = window._presenceOf ? window._presenceOf(uid, d) : null; } catch (e) {}
       var r = { uid: uid, name: mine ? (userName || nm) : nm, mine: mine, d: d, mk: mk, ts: ts, live: !!(pres && pres.key === 'live') || (Date.now() - ts) < LIVE, pres: pres };
       var cur = byName[key];
@@ -37124,12 +37296,26 @@ window._voiceMod().then(function (m) {
       else if (r.uid === userId) byName[key] = r;
       else if (!cur.live && r.live) byName[key] = r;
       else if (cur.live === r.live && r.ts > cur.ts) byName[key] = r;
+    }
+    Object.keys(userMarkers || {}).forEach(function (uid) {
+      var mk = userMarkers[uid]; if (!mk) return;
+      consider(uid, mk._data || {}, mk);
+    });
+    // 1119: inactive pins are off the map, but they still belong in the hidden section.
+    var snap = window._roomLiveSnap || {};
+    Object.keys(snap).forEach(function (uid) {
+      if (userMarkers[uid]) return;
+      consider(uid, snap[uid] || {}, null);
     });
     // You are always on the list, even before this phone has a location to put on the map.
     if (!byName['~me'] && userId) byName['~me'] = { uid: userId, name: userName || 'You', mine: true, d: {}, mk: userMarkers[userId] || null, ts: 0, live: false, noFix: true };
     Object.keys(byName).forEach(function (k) { out.push(byName[k]); });
     out.sort(function (a, b) { if (a.mine !== b.mine) return a.mine ? -1 : 1; return String(a.name).localeCompare(String(b.name)); });
     return out;
+  }
+  function isInactive(r) {
+    if (!r || r.mine) return false;
+    try { return !!(window._isStaleDisregarded && window._isStaleDisregarded(r.uid, r.d)); } catch (e) { return false; }
   }
   function describe(r) {
     var d = r.d || {}, now = Date.now(), lat = +d.lat, lng = +d.lng, has = isFinite(lat) && isFinite(lng) && !!(lat || lng);
@@ -37191,7 +37377,19 @@ window._voiceMod().then(function (m) {
     var chg = !!(r.d && r.d.chg);
     return '<div class="ss-batt' + (+b <= 15 && !chg ? ' low' : '') + '"><svg><use href="#ss-i-' + (chg ? 'bolt' : 'batt') + '"/></svg>' + Math.round(+b) + '%</div>';
   }
-  var lastSig = '', openUid = null;
+  var lastSig = '', openUid = null, hiddenOpen = false;
+  function rowHtml(r, quietHidden) {
+    var s = describe(r);
+    if (quietHidden) {
+      s.where = 'Last heard · ' + ago(Math.max(0, Date.now() - (r.ts || 0)));
+      s.key = 'stale';
+    }
+    return '<div class="ss-row" role="button" tabindex="0" data-uid="' + esc(r.uid) + '" data-pres="' + esc(s.key) + '">' + avatar(r) +
+      '<div class="ss-who"><div class="ss-name">' + esc(r.name) + (r.mine ? ' <small>(you)</small>' : '') + '</div>' +
+      '<div class="ss-where">' + esc(String(s.where).replace(/<[^>]+>/g, '')) + '</div>' +
+      (quietHidden ? '' : (function () { try { var tl = window._tripLine && window._tripLine(r); return tl ? '<div class="ss-where">' + tl + '</div>' : ''; } catch (e) { return ''; } })()) +
+      '</div>' + (quietHidden ? '' : pills(s, r)) + '</div>';
+  }
   function render() {
     var root = $('ss-root'); if (!root) return;
     var show = onMap();
@@ -37205,29 +37403,33 @@ window._voiceMod().then(function (m) {
     if (liveEl) liveEl.classList.toggle('off', !online);
     if (liveLb) liveLb.textContent = online ? 'Live' : 'Offline';
     var rows = people();
+    var active = rows.filter(function (r) { return !isInactive(r); });
+    var hidden = rows.filter(isInactive);
     var movingN = 0, parkedN = 0, checkN = 0;
     var avs = '';
-    rows.slice(0, 4).forEach(function (r) {
+    active.slice(0, 4).forEach(function (r) {
       var s0 = describe(r);
       var src = ''; try { src = window._avatarSrc ? (window._avatarSrc(r.uid) || '') : ''; } catch (e) {}
       var ini = esc((r.mk && r.mk._initials) || String(r.name).slice(0, 1).toUpperCase());
       avs += '<i data-pres="' + esc(s0.key) + '"' + (src ? ' style="background-image:url(&quot;' + esc(src) + '&quot;)"' : '') + '>' + (src ? '' : ini) + '</i>';
     });
     var avBox = $('ss-crew-avs'); if (avBox && avBox.innerHTML !== avs) avBox.innerHTML = avs;
-    var html = rows.map(function (r) {
+    var html = active.map(function (r) {
       var s = describe(r);
       if (s.moving) movingN++;
       else if (s.key === 'parked') parkedN++;
       else if (s.key === 'check' || s.key === 'lost') checkN++;
-      return '<div class="ss-row" role="button" tabindex="0" data-uid="' + esc(r.uid) + '" data-pres="' + esc(s.key) + '">' + avatar(r) +
-        '<div class="ss-who"><div class="ss-name">' + esc(r.name) + (r.mine ? ' <small>(you)</small>' : '') + '</div>' +
-        '<div class="ss-where">' + esc(String(s.where).replace(/<[^>]+>/g, '')) + '</div>' +
-        (function () { try { var tl = window._tripLine && window._tripLine(r); return tl ? '<div class="ss-where">' + tl + '</div>' : ''; } catch (e) { return ''; } })() +
-        '</div>' + pills(s, r) + '</div>';
+      return rowHtml(r, false);
     }).join('') || '<div id="ss-empty">Nobody is sharing in this crew yet. Tap the crew name at the top to switch, or open Settings to invite someone.</div>';
+    if (hidden.length) {
+      var lab = 'Hidden · older than ' + ((window._staleCutoffLabel && window._staleCutoffLabel()) || '72 hours') + ' (' + hidden.length + ')';
+      html += '<div id="ss-hidden"><button type="button" id="ss-hidden-toggle" aria-expanded="' + (hiddenOpen ? 'true' : 'false') + '">' + esc(lab) + '</button>';
+      if (hiddenOpen) html += '<div id="ss-hidden-list">' + hidden.map(function (r) { return rowHtml(r, true); }).join('') + '</div>';
+      html += '</div>';
+    }
     if (html !== lastSig) { lastSig = html; $('ss-list').innerHTML = html; }
     var pc = $('ss-peek-count'), ps = $('ss-peek-sum');
-    if (pc) pc.textContent = rows.length + (rows.length === 1 ? ' in crew' : ' in crew');
+    if (pc) pc.textContent = active.length + (active.length === 1 ? ' in crew' : ' in crew') + (hidden.length ? ' · ' + hidden.length + ' hidden' : '');
     if (ps) ps.textContent = movingN + ' moving · ' + parkedN + ' parked · ' + checkN + ' check phone';
     if (openUid) drawCard(openUid);
     try { syncRailBtns(); } catch (e) {}
@@ -37300,7 +37502,7 @@ window._voiceMod().then(function (m) {
     try {
       if (typeof map === 'undefined' || !map) return;
       try { if (typeof followUid !== 'undefined' && followUid && typeof stopFollowing === 'function') stopFollowing(); } catch (e) {}
-      var pts = people().map(function (r) { return [+r.d.lng, +r.d.lat]; }).filter(function (p) { return isFinite(p[0]) && isFinite(p[1]) && (p[0] || p[1]); });
+      var pts = people().filter(function (r) { return r.mine || !isInactive(r); }).map(function (r) { return [+r.d.lng, +r.d.lat]; }).filter(function (p) { return isFinite(p[0]) && isFinite(p[1]) && (p[0] || p[1]); });
       if (!pts.length) return;
       var mnx = 180, mny = 90, mxx = -180, mxy = -90;
       pts.forEach(function (p) { mnx = Math.min(mnx, p[0]); mxx = Math.max(mxx, p[0]); mny = Math.min(mny, p[1]); mxy = Math.max(mxy, p[1]); });
@@ -37420,8 +37622,11 @@ window._voiceMod().then(function (m) {
     sh.classList.add(st);
     if (st === 'full') sh.classList.add('open');
     if (st === 'peek') sh.classList.add('low');
-    var stops = document.querySelectorAll('#ss-stops button');
-    for (var i = 0; i < stops.length; i++) stops[i].classList.toggle('on', stops[i].getAttribute('data-stop') === st);
+    sh.setAttribute('data-stop', st);
+    if (!window._ssSheetDragging) {
+      var settlePad = function () { try { window._applyMapPadding && window._applyMapPadding(); } catch (e) {} };
+      setTimeout(settlePad, 300);
+    }
   };
   // 1046: Simple-style pop-up, shared by "Switch circle" and "Map style".
   function pop(title, html) { var p = $('ss-pop'); if (!p) return; $('ss-pop-t').textContent = title; $('ss-pop-l').innerHTML = html; p.classList.add('on'); }
@@ -37538,6 +37743,8 @@ window._voiceMod().then(function (m) {
     }
   }
   document.addEventListener('click', function (ev) {
+    var tog = ev.target && ev.target.closest && ev.target.closest('#ss-hidden-toggle');
+    if (tog) { hiddenOpen = !hiddenOpen; lastSig = ''; render(); return; }
     var row = ev.target && ev.target.closest && ev.target.closest('#ss-list .ss-row');
     if (row) window._ssOpenPerson(row.getAttribute('data-uid'));
   });
@@ -37546,18 +37753,33 @@ window._voiceMod().then(function (m) {
     var row = ev.target && ev.target.closest && ev.target.closest('#ss-list .ss-row');
     if (row) window._ssOpenPerson(row.getAttribute('data-uid'));
   });
-  // 1042: pull the list up or down. The sheet follows the finger from the handle OR the "Family"
-  // header (not the Places button); let go and it settles open or closed by where it is and how
-  // fast it was moving. A plain tap on the handle or header toggles it.
+  // 1119: drag the crew sheet from the grab handle or summary. Map padding stays put until
+  // the sheet snaps, so a finger drag never restages the WebGL canvas 60 times a second.
+  window._ssTapStop = function (st) {
+    if (st === 'full' || st === 'open') return 'peek';
+    return st === 'peek' || st === 'low' ? 'half' : 'peek';
+  };
+  window._ssSnapStop = function (y, vy, halfY, peekY) {
+    var stops = [['full', 0], ['half', halfY], ['peek', peekY]], pick = null, k;
+    if (vy < -0.5) { for (k = stops.length - 1; k >= 0; k--) if (stops[k][1] < y - 1) { pick = stops[k][0]; break; } if (!pick) pick = 'full'; }
+    else if (vy > 0.5) { for (k = 0; k < stops.length; k++) if (stops[k][1] > y + 1) { pick = stops[k][0]; break; } if (!pick) pick = 'peek'; }
+    else { var best = 1e9; stops.forEach(function (p) { var dd = Math.abs(p[1] - y); if (dd < best) { best = dd; pick = p[0]; } }); }
+    return pick || 'peek';
+  };
   (function () {
     var sh = $('ss-sheet'), g = $('ss-grab'), hd = $('ss-head'); if (!sh || !g) return;
-    var drag = null;
-    function peekH() { var v = parseFloat(getComputedStyle(sh).getPropertyValue('--ss-peek')); return isFinite(v) ? v : 168; }
+    var drag = null, padTimer = 0;
+    function peekH() { var v = parseFloat(getComputedStyle(sh).getPropertyValue('--ss-peek')); return isFinite(v) ? v : 148; }
     function halfH() { var v = parseFloat(getComputedStyle(sh).getPropertyValue('--ss-half')); return isFinite(v) ? v : Math.min(window.innerHeight * 0.52, 460); }
     function peekY() { return Math.max(0, sh.offsetHeight - peekH()); }
     function halfY() { return Math.max(0, sh.offsetHeight - halfH()); }
     function state() { return (sh.classList.contains('full') || sh.classList.contains('open')) ? 'full' : (sh.classList.contains('half') ? 'half' : 'peek'); }
     function setState(st) { window._ssSetStop(st); }
+    function settlePadding() {
+      window._ssSheetDragging = false;
+      clearTimeout(padTimer);
+      padTimer = setTimeout(function () { try { window._applyMapPadding && window._applyMapPadding(); } catch (e) {} }, 300);
+    }
     function start(e) {
       if (e.target && e.target.closest && e.target.closest('button')) return;
       var st = state(), y0 = st === 'full' ? 0 : (st === 'half' ? halfY() : peekY());
@@ -37568,7 +37790,11 @@ window._voiceMod().then(function (m) {
       if (!drag || e.pointerId !== drag.id) return;
       var dy = e.clientY - drag.sy;
       if (!drag.moved && Math.abs(dy) < 6) return;
-      if (!drag.moved) { drag.moved = true; sh.classList.add('dragging'); }
+      if (!drag.moved) {
+        drag.moved = true;
+        sh.classList.add('dragging');
+        window._ssSheetDragging = true;
+      }
       var ly = peekY(), y = drag.y0 + dy;
       if (y < 0) y = y / 3; else if (y > ly) y = ly + (y - ly) / 3;
       drag.pts.push({ t: performance.now(), y: e.clientY }); if (drag.pts.length > 20) drag.pts.shift();
@@ -37580,17 +37806,16 @@ window._voiceMod().then(function (m) {
       if (!drag || (e && e.pointerId !== drag.id)) return;
       var d = drag; drag = null;
       sh.classList.remove('dragging'); sh.style.transform = '';
-      // A plain tap: tucked -> middle, middle -> open, open -> middle.
-      if (!d.moved) { if (e && e.type === 'pointerup') setState(d.st === 'peek' ? 'half' : (d.st === 'half' ? 'full' : 'half')); return; }
-      // Speed over the last ~120 ms of the finger's travel, in px per ms. A finger that stopped
-      // before letting go reads as 0, so a slow drag settles by position alone.
+      // A plain tap on the handle: Peek ↔ Half, Full → Peek.
+      if (!d.moved) {
+        if (e && e.type === 'pointerup') setState(window._ssTapStop(d.st));
+        settlePadding();
+        return;
+      }
       var now = performance.now(), pts = d.pts.filter(function (p) { return now - p.t <= 120; }), vy = 0;
       if (pts.length >= 2) { var a = pts[0], b = pts[pts.length - 1]; if (b.t - a.t >= 16) vy = (b.y - a.y) / (b.t - a.t); }
-      var stops = [['full', 0], ['half', halfY()], ['peek', peekY()]], pick = null, k;
-      if (vy < -0.5) { for (k = stops.length - 1; k >= 0; k--) if (stops[k][1] < d.y - 1) { pick = stops[k][0]; break; } if (!pick) pick = 'full'; }
-      else if (vy > 0.5) { for (k = 0; k < stops.length; k++) if (stops[k][1] > d.y + 1) { pick = stops[k][0]; break; } if (!pick) pick = 'peek'; }
-      else { var best = 1e9; stops.forEach(function (p) { var dd = Math.abs(p[1] - d.y); if (dd < best) { best = dd; pick = p[0]; } }); }
-      setState(pick);
+      setState(window._ssSnapStop(d.y, vy, halfY(), peekY()));
+      settlePadding();
     }
     [g, hd, $('ss-peek')].forEach(function (el) {
       if (!el) return;
@@ -37598,6 +37823,11 @@ window._voiceMod().then(function (m) {
       el.addEventListener('pointermove', move);
       el.addEventListener('pointerup', end);
       el.addEventListener('pointercancel', end);
+    });
+    g.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      ev.preventDefault();
+      setState(window._ssTapStop(state()));
     });
   })();
   // 1045: press feedback. The pressed look holds at least 160 ms so a quick tap still shows,
