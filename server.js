@@ -2098,7 +2098,27 @@ app.post('/api/car/crew', rateLimit(60, 60000), async function (req, res) {
       if (u.priv && !mine) return;
       const ts = +(u.ts || u.fixTs || 0);
       if (!ts || now - ts > 3 * 24 * 3600 * 1000) return;
-      out.push({ u: k, n: String(u.name).slice(0, 40), lat: lat, lng: lng, spd: +u.spd || 0, ts: ts, fx: +(u.fixTs || ts), c: String(u.color || ''), hs: +u.hereSince || 0, me: k === uid ? 1 : 0 });
+      const row = { u: k, n: String(u.name).slice(0, 40), lat: lat, lng: lng, spd: +u.spd || 0, ts: ts, fx: +(u.fixTs || ts), c: String(u.color || ''), hs: +u.hereSince || 0, me: k === uid ? 1 : 0 };
+      if (u.hbTs) row.hb = +u.hbTs;
+      if (typeof u.batt === 'number') row.batt = u.batt;
+      if (u.chg) row.chg = 1;
+      if (u.plat) row.plat = String(u.plat).slice(0, 12);
+      if (u.dev) row.dev = String(u.dev).slice(0, 12);
+      if (u.noGps) row.noGps = 1;
+      if (u.accuracy) row.acc = +u.accuracy;
+      if (u.oss && typeof u.oss === 'object') {
+        const o = u.oss, slim = {};
+        if (o.iosVer) slim.iosVer = 1;
+        if (o.locDenied) slim.locDenied = 1;
+        if (o.locServices === false) slim.locServices = 0;
+        if (o.locWhenInUse) slim.locWhenInUse = 1;
+        if (o.locAlways) slim.locAlways = 1;
+        if (o.bgRefreshDenied) slim.bgRefreshDenied = 1;
+        if (o.lowPower) slim.lowPower = 1;
+        if (o.authDowns) slim.authDowns = +o.authDowns || 0;
+        if (Object.keys(slim).length) row.oss = slim;
+      }
+      out.push(row);
     });
     // Stage 2 (Android 1.5.1): with extra=1, each shown person's last hour of trail (thinned to
     // at most 200 points) and the crew's dropped pins. Asked for every 30 s, not every 5.

@@ -89,6 +89,9 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         headingUp = orient >= 1;
         map.tTilt = map.tilt = orient == 2 ? TILT : 0;
         map.base = sp.getInt("base", sp.getBoolean("sat", true) ? 0 : 2);
+        map.night = true;
+        try { map.night = getCarContext().isDarkMode(); } catch (Throwable t) {}
+        map.crewLoading = true;
         map.onFrame = this::frameCam;
     }
 
@@ -159,7 +162,7 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
             long gap = prev.fx > 0 ? fx - prev.fx : 0;
             p.cad = gap >= 1000 && gap <= 60000 ? (prev.cad > 0 ? (long) (0.7 * prev.cad + 0.3 * gap) : gap) : prev.cad;
         }
-        if (prev != null && !p.stale && mph >= 3 && prev.fx > 0 && fx - prev.fx >= 1000 && fx - prev.fx <= 60000) {
+        if (prev != null && "live".equals(p.tone) && mph >= 3 && prev.fx > 0 && fx - prev.fx >= 1000 && fx - prev.fx <= 60000) {
             double cos = Math.cos(Math.toRadians(la));
             double n = (la - prev.fLat) * 111320.0, e = (ln - prev.fLng) * 111320.0 * cos, d = Math.hypot(n, e);
             if (d > 15) {
@@ -220,9 +223,11 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         // 1.5.12: "Now buttons are duplicated" (Jace, 2026-11-28). Everything lives in the map's own
         // toolbar; Android Auto's top row (shown when the screen is touched, and required) holds only
         // the crew list, and its side buttons only zoom.
+        try { map.night = getCarContext().isDarkMode(); } catch (Throwable t) {}
         syncDock();
         ActionStrip top = new ActionStrip.Builder()
-            .addAction(new Action.Builder().setTitle("Crew list").setOnClickListener(this::openPeople).build())
+            .addAction(new Action.Builder().setTitle("Crew").setIcon(icon(R.drawable.ic_car_crew)).setOnClickListener(this::openPeople).build())
+            .addAction(new Action.Builder().setTitle("Me").setIcon(icon(R.drawable.ic_car_me)).setOnClickListener(() -> setView(2)).build())
             .build();
         ActionStrip mapStrip = new ActionStrip.Builder()
             .addAction(Action.PAN)
@@ -292,7 +297,7 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         } catch (Throwable t) { CarLog.error("onSurfaceAvailable", t); }
     }
     @Override public void onSurfaceDestroyed(@NonNull SurfaceContainer s) { map.clearSurface(); }
-    @Override public void onVisibleAreaChanged(@NonNull Rect r) { map.visible.set(r); map.requestDraw(); }
+    @Override public void onVisibleAreaChanged(@NonNull Rect r) { map.visible.set(r); aimCamera(); map.requestDraw(); }
     @Override public void onStableAreaChanged(@NonNull Rect r) { map.stable.set(r); aimCamera(); }
     @Override public void onScroll(float dx, float dy) {
         if (map.picker != null) return;
@@ -347,13 +352,14 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
     }
     private CarMapRenderer.Person meOf() { CarMapRenderer.Person me = null; for (CarMapRenderer.Person q : map.people) if (q.me) me = q; return me; }
     private String personLine(CarMapRenderer.Person p, CarMapRenderer.Person me) {
-        String line = p.status == null ? "" : p.status;
-        if (me != null) {
-            double mi = miles(me.lat, me.lng, p.lat, p.lng);
-            String dist = mi < 0.2 ? Math.round(mi * 5280) + " ft away" : (mi < 10 ? String.format(java.util.Locale.US, "%.1f mi away", mi) : Math.round(mi) + " mi away");
-            line = line.isEmpty() ? dist : line + " · " + dist;
-        }
-        return line;
+        Double mi = me == null ? null : miles(me.lat, me.lng, p.lat, p.lng);
+        CarHonesty.Presence pr = new CarHonesty.Presence(
+            p.tone == null ? "last" : p.tone,
+            p.tone == null ? "last" : p.tone,
+            p.honesty == null ? "Last seen" : p.honesty,
+            p.status == null ? "" : p.status,
+            "live".equals(p.tone), p.moving, "last".equals(p.tone));
+        return CarFormat.crewLine(pr, p.spd, mi, p.ageMs);
     }
     /** "Crew list": everyone but you, closest first; tap one for Directions. */
     private void openPeople() {
@@ -365,14 +371,15 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         int n = 0;
         for (final CarMapRenderer.Person q : ps) {
             if (n >= 6) break;
-            String nm = q.name == null || q.name.trim().isEmpty() ? "?" : q.name;
+            String nm = CarFormat.crewTitle(q.name);
             final String ln = personLine(q, me);
             androidx.car.app.model.Row.Builder rb = new androidx.car.app.model.Row.Builder().setTitle(nm);
             if (!ln.isEmpty()) rb.addText(ln);
+            if (q.status != null && !q.status.isEmpty() && (q.honesty == null || !ln.contains(q.status))) rb.addText(q.status);
             rb.setOnClickListener(() -> getScreenManager().push(new CarPersonScreen(getCarContext(), q.name, ln, q.lat, q.lng)));
             lb.addItem(rb.build()); n++;
         }
-        if (n == 0) lb.setNoItemsMessage("No one else in this crew is on the map right now");
+        if (n == 0) lb.setNoItemsMessage(map.waitingForPhone ? "Open GroundLink on your phone and join a crew" : map.reconnecting ? "Reconnecting to crew…" : "No one else in this crew is on the map right now");
         final String title = map.crewName == null || map.crewName.isEmpty() ? "Crew" : map.crewName;
         getScreenManager().push(new Screen(getCarContext()) {
             @NonNull @Override public Template onGetTemplate() {
@@ -441,7 +448,7 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
                                     CarMapRenderer.Person p = new CarMapRenderer.Person();
                                     p.uid = u.optString("u"); p.me = u.optInt("me") == 1; p.name = u.optString("n");
                                     p.lat = u.optDouble("lat"); p.lng = u.optDouble("lng"); p.color = color(u.optString("c"), p.uid);
-                                    long age = now - u.optLong("ts"); p.stale = age > 30 * 60000L; ages.put(p.uid, age);
+                                    applyHonesty(p, u, now); ages.put(p.uid, p.ageMs);
                                     ps.add(p);
                                 }
                                 fillCard(cc, ps, me, ages);
@@ -462,9 +469,9 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         List<CarMapRenderer.Person> quiet = new ArrayList<>();
         CarMapRenderer.Person best = null; double bd = Double.MAX_VALUE; long newest = Long.MAX_VALUE;
         for (CarMapRenderer.Person p : ps) {
-            if (p.stale) { cc.quiet++; quiet.add(p); } else { cc.live++; if (!p.me) cc.faces.add(p); }
+            if ("live".equals(p.tone)) { cc.live++; if (!p.me) cc.faces.add(p); } else { cc.quiet++; quiet.add(p); }
             Long ag = ages.get(p.uid); if (ag != null && !p.me) newest = Math.min(newest, ag);
-            if (!p.stale && !p.me && me != null) { double d = miles(me.lat, me.lng, p.lat, p.lng); if (d < bd) { bd = d; best = p; } }
+            if ("live".equals(p.tone) && !p.me && me != null) { double d = miles(me.lat, me.lng, p.lat, p.lng); if (d < bd) { bd = d; best = p; } }
         }
         cc.faces.addAll(quiet);
         if (best != null) {
@@ -503,9 +510,11 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
             if (cr.optString("k").equals(cur)) { tok = cr.optString("tok"); name = cr.optString("n"); }
         }
         if (uid.isEmpty() || cur.isEmpty() || tok.isEmpty()) {
+            map.waitingForPhone = true; map.crewLoading = false; map.requestDraw();
             if (!warnedNoKey) { warnedNoKey = true; CarLog.step("no car key yet: uid=" + !uid.isEmpty() + " crew=" + !cur.isEmpty() + " key=" + !tok.isEmpty()); CarToast.makeText(getCarContext(), "Open GroundLink on your phone and go into a crew", CarToast.LENGTH_LONG).show(); }
             return;
         }
+        map.waitingForPhone = false;
         if (!cur.equals(crewKey)) lastExtraAt = 0;
         crewKey = cur; crewName = name;
         final String fTok = tok, fCur = cur;
@@ -534,7 +543,8 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
             final JSONObject fr = res;
             main.post(() -> {
                 fetching = false;
-                if (fr == null || !fr.optBoolean("ok")) { if (extra) lastExtraAt = 0; return; }
+                if (fr == null || !fr.optBoolean("ok")) { if (extra) lastExtraAt = 0; map.reconnecting = true; map.crewLoading = false; map.requestDraw(); return; }
+                map.reconnecting = false; map.crewLoading = false;
                 if (!fCur.equals(crewKey)) return;          // the crew was switched while this was in flight
                 try { apply(fr, c); if (!loggedData) { loggedData = true; CarLog.step("crew data: " + map.people.size() + " people"); } }
                 catch (Throwable t) { CarLog.error("apply", t); }
@@ -627,20 +637,14 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
             p.name = nick != null && nick.has(id) ? nick.optString(id) : u.optString("n");
             p.lat = u.optDouble("lat"); p.lng = u.optDouble("lng");
             p.color = color(u.optString("c"), id);
-            long ts = u.optLong("ts"), age = now - ts, hs = u.optLong("hs");
-            double spd = u.optDouble("spd", 0);
-            p.stale = age > 30 * 60000L;
-            if (age < 3 * 60000L && spd >= 3) p.status = Math.round(spd) + " mph";
-            else if (p.stale) p.status = ago(age);
-            else if (hs > 0 && now - hs > 2 * 60000L) p.status = "parked " + ago(now - hs).replace(" ago", "");
-            else p.status = "";
+            applyHonesty(p, u, now);
             CarMapRenderer.Person prev = old.get(id);
             if (p.me && myFix != null && tnow - myFix.fixAt < 15000) {
                 if (prev != null) { p.lat = prev.lat; p.lng = prev.lng; }
                 useLocal(p, tnow, prev != null);
             } else {
-                long fx = u.optLong("fx", ts);
-                useFix(p, prev, fx, tnow - Math.max(0, now - fx), spd, tnow);
+                long fx = u.optLong("fx", u.optLong("ts"));
+                useFix(p, prev, fx, tnow - Math.max(0, now - fx), p.spd, tnow);
             }
             out.add(p);
         }
@@ -727,11 +731,37 @@ public class CarMapScreen extends Screen implements SurfaceCallback, DefaultLife
         double x = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(Math.toRadians(a)) * Math.cos(Math.toRadians(c)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
         return R * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
     }
-    private static String ago(long ms) {
-        long m = Math.max(1, ms / 60000L);
-        if (m < 60) return m + " min ago";
-        long h = m / 60; if (h < 48) return h + "h " + (m % 60) + "m ago";
-        return (h / 24) + " days ago";
+    private static String ago(long ms) { return CarHonesty.ago(ms); }
+
+    /** Fill honesty fields from a car-API person row. Missing optional fields never crash. */
+    static void applyHonesty(CarMapRenderer.Person p, JSONObject u, long now) {
+        CarHonesty.Sample s = new CarHonesty.Sample();
+        s.now = now;
+        s.ts = u.optLong("ts");
+        s.fx = u.optLong("fx", s.ts);
+        s.hb = u.optLong("hb");
+        s.spd = u.optDouble("spd", 0);
+        s.lat = p.lat; s.lng = p.lng;
+        s.noGps = u.optBoolean("noGps") || u.optInt("noGps") == 1;
+        s.hidden = u.optBoolean("hidden") || u.optInt("hidden") == 1;
+        s.plat = u.optString("plat", "");
+        s.dev = u.optString("dev", "");
+        s.webPhone = "web".equals(s.plat) && "phone".equals(s.dev);
+        if (u.has("batt") && !u.isNull("batt")) s.batt = u.optInt("batt");
+        s.charging = u.optBoolean("chg") || u.optInt("chg") == 1;
+        JSONObject oss = u.optJSONObject("oss");
+        if (oss != null) {
+            boolean ios = oss.has("iosVer") || oss.optString("iosVer", "").length() > 0;
+            s.iosWhy = CarHonesty.iosWhy(ios, oss.optBoolean("locDenied"), oss.has("locServices") && !oss.optBoolean("locServices", true),
+                oss.optBoolean("locWhenInUse") && !oss.optBoolean("locAlways", true),
+                oss.optBoolean("bgRefreshDenied"), oss.optBoolean("lowPower"), oss.optInt("authDowns"));
+        }
+        CarHonesty.Presence pr = CarHonesty.of(s);
+        p.tone = pr.tone; p.honesty = pr.label; p.status = pr.line;
+        p.spd = s.spd; p.moving = pr.moving; p.stale = pr.lastSeen;
+        p.ageMs = Math.max(0, now - (s.fx > 0 ? s.fx : s.ts));
+        p.accM = u.optDouble("acc", 0);
+        if (p.me && p.moving) p.status = Math.round(p.spd) + " mph";
     }
     private static final int[] PALETTE = { 0xFF1F6FEB, 0xFFD73A49, 0xFF2EA043, 0xFF8957E5, 0xFFDB6D28, 0xFF0F9D9A, 0xFFBF4B8A, 0xFF6E7781 };
     private static int color(String hex, String uid) {

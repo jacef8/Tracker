@@ -22,7 +22,7 @@ public class CarPersonScreen extends Screen {
     CarPersonScreen(@NonNull CarContext ctx, String name, String line, double lat, double lng) {
         super(ctx);
         this.name = name == null || name.isEmpty() ? "Crew member" : name;
-        this.line = line == null || line.isEmpty() ? "On the map" : line;
+        this.line = line == null || line.isEmpty() ? "On the crew map" : line;
         this.lat = lat; this.lng = lng;
     }
 
