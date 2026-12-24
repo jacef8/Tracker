@@ -763,7 +763,7 @@ async function setPtt(on) {
     await micPromise;
   } catch (e) {
     console.error('[voice] mic set failed', e);
-    setTalker('⚠ mic blocked — allow it in browser/app settings', '#f85149');
+    setTalker('Mic blocked. Allow it in settings.', '#f85149');
     emit({ type: 'error', message: 'mic: ' + ((e && e.message) || e) });
     micOn = false; _syncCarAudio(); updatePttButton();
     return;
@@ -900,10 +900,14 @@ function injectStylesOnce() {
     #gv-bar { position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom,0px));
       z-index: 4000; background: #161b22; border: 1px solid #30363d; border-radius: 14px;
       box-shadow: 0 6px 30px rgba(0,0,0,.55); color: #e6edf3; font-family: system-ui, sans-serif;
-      display: flex; align-items: center; gap: 12px; padding: 10px 12px; }
-    #gv-bar .gv-meta { flex: 1; min-width: 0; }
-    #gv-bar .gv-name { font-size: 15px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #gv-bar .gv-talker { font-size: 12px; font-weight: 700; color: #8b949e; height: 15px; }
+      display: flex; align-items: center; gap: 10px; padding: 10px 10px 12px;
+      box-sizing: border-box; max-width: calc(100vw - 16px); }
+    #gv-bar .gv-meta { flex: 1 1 auto; min-width: 0; padding: 2px 0 1px; }
+    #gv-bar .gv-name { font-size: 15px; font-weight: 800; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* 1124: status used to be locked to one 15px line, so wrapped copy painted past the bar
+       and the last line was clipped by the screen. Let it wrap and grow the bar instead. */
+    #gv-bar .gv-talker { font-size: 12px; font-weight: 700; color: #8b949e; line-height: 1.35;
+      min-height: 16px; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
     #gv-bar .gv-leds { display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto; }
     #gv-bar .gv-ind { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 800;
       letter-spacing: .06em; padding: 4px 9px; border-radius: 7px; background: #0d1117;
@@ -928,7 +932,12 @@ function injectStylesOnce() {
     /* Gentle pulse while idle to invite a TAP (people kept trying to hold it). */
     #gv-ptt:not(.gv-keyed) { animation: gvPulse 2s ease-in-out infinite; }
     @keyframes gvPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(240,165,0,.45), 0 2px 0 #b87d00; } 50% { box-shadow: 0 0 0 7px rgba(240,165,0,0), 0 2px 0 #b87d00; } }
-    #gv-bar .gv-icon { position: relative; background: none; border: none; color: #8b949e; font-size: 18px; cursor: pointer; padding: 6px; }
+    #gv-bar .gv-icon { position: relative; background: none; border: none; color: #8b949e; font-size: 18px; cursor: pointer; padding: 8px; min-width: 36px; min-height: 36px; }
+    @media (max-width: 430px) {
+      #gv-bar { gap: 8px; padding: 10px 8px 12px; }
+      #gv-bar .gv-ind { padding: 4px 7px; }
+      #gv-ptt { width: 62px; height: 62px; }
+    }
     #gv-bar .gv-icon:active { color: #e6edf3; }
     #gv-bar #gv-log { color: #c9d1d9; }
     #gv-bar .gv-badge { position: absolute; top: -1px; right: -1px; min-width: 16px; height: 16px; padding: 0 4px;
@@ -993,6 +1002,7 @@ function renderBar() {
   if (barMin) barEl.classList.add('gv-min');
   document.body.appendChild(barEl);
   document.body.classList.add('gv-active');   // lets the page lift its bottom toolbar above the voice bar
+  _syncBarLift();
 
   const ptt = barEl.querySelector('#gv-ptt');
   _bindPttSafetyOnce();
@@ -1057,11 +1067,22 @@ function setBarMin(on) {
   barMin = !!on;
   if (barEl) barEl.classList.toggle('gv-min', barMin);
   try { if (_reMinTimer) { clearTimeout(_reMinTimer); _reMinTimer = null; } } catch (e) {}
+  _syncBarLift();
 }
 
-function showBar() { if (barEl) { barEl.style.display = 'flex'; try { document.body.classList.add('gv-active'); } catch (e) {} } }
-function removeBar() { if (barEl) { barEl.remove(); barEl = null; } document.body.classList.remove('gv-active'); }
-function setTalker(txt, color) { const el = barEl && barEl.querySelector('#gv-talker'); if (el) { el.textContent = txt; if (color) el.style.color = color; } }
+function _syncBarLift() {
+  try {
+    if (!barEl || barEl.style.display === 'none') {
+      document.body.style.removeProperty('--gv-bar-lift');
+      return;
+    }
+    const h = Math.ceil(barEl.getBoundingClientRect().height) || 88;
+    document.body.style.setProperty('--gv-bar-lift', (h + 16) + 'px');
+  } catch (e) {}
+}
+function showBar() { if (barEl) { barEl.style.display = 'flex'; try { document.body.classList.add('gv-active'); } catch (e) {} _syncBarLift(); } }
+function removeBar() { if (barEl) { barEl.remove(); barEl = null; } document.body.classList.remove('gv-active'); try { document.body.style.removeProperty('--gv-bar-lift'); } catch (e) {} }
+function setTalker(txt, color) { const el = barEl && barEl.querySelector('#gv-talker'); if (el) { el.textContent = txt; if (color) el.style.color = color; } _syncBarLift(); }
 function setTx(on) { const el = barEl && barEl.querySelector('#gv-tx'); if (el) el.classList.toggle('tx-on', !!on); }
 function setRx(on) { const el = barEl && barEl.querySelector('#gv-rx'); if (el) el.classList.toggle('rx-on', !!on); }
 

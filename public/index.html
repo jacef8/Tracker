@@ -157,8 +157,8 @@ window._timedOnValue = function (orig) {
 <!-- Mapbox -->
 <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet" />
 <script src="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js"></script>
-<script src="/js/gl-honesty.js?v=1123"></script>
-<script src="/js/gl-gpx.js?v=1123"></script>
+<script src="/js/gl-honesty.js?v=1124"></script>
+<script src="/js/gl-gpx.js?v=1124"></script>
 
 <!-- Firebase -->
 <script type="module">
@@ -382,7 +382,7 @@ window._timedOnValue = function (orig) {
   } catch (e) { console.warn('auth init', e); }
 </script>
 
-<link rel="stylesheet" href="/css/app.css?v=1123" />
+<link rel="stylesheet" href="/css/app.css?v=1124" />
 </head>
 <body>
 <script>/* 1116: one map-first shell. Set before first paint so the old toolbar never flashes. */try{document.body.classList.add('simple-ui','gl-shell')}catch(e){}
@@ -2985,7 +2985,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1123;
+var APP_BUILD = 1124;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -14594,6 +14594,10 @@ window._applyUpdate = function () {
 // Keep this list honest: user-visible changes only. Bug fixes belong here when someone noticed
 // the bug; internals never do. Newest first, and prune entries older than a few weeks.
 var CHANGELOG = [
+  { b: 1124, t: 'Talk status stays fully on screen',
+    d: 'The walkie-talkie bar now wraps long status lines, including “No answer. Hold the button to leave a voice message,” so the last line is never cut off at the bottom of the phone.' },
+  { b: 1124, t: 'Closing a person keeps following them',
+    d: 'Tap someone on the map and the map follows them. Swipe their card down or tap X to see the full map, and follow stays on until you drag the map, tap Follow again, or tap Me.' },
   { b: 1123, t: 'Export your map as a GPX file',
     d: 'Pins, crew pins, saved tracks and drawn roads can go out as one GPX file for a Garmin Alpha 200i, DriveTrack 71, BaseCamp or Explore. Open Pins and tap Export GPX, then pick what to include.' },
   { b: 1122, t: 'Know when someone is trying to talk',
@@ -17267,15 +17271,28 @@ function initMap() {
     cv.addEventListener('pointercancel', _ptrUp, { passive: true, capture: true });
     cv.addEventListener('pointerleave', _ptrUp, { passive: true, capture: true });   // 999: never leave a finger stuck down
     var downAt = 0;
+    function _sheetOwnsGesture(ev) {
+      try {
+        if (window._ssSheetDragging) return true;
+        if (window._ssSheetGestureUntil && Date.now() < window._ssSheetGestureUntil) return true;
+        var t = ev && ev.target;
+        if (t && t.closest && t.closest('#ss-sheet')) return true;
+      } catch (e) {}
+      return false;
+    }
     cv.addEventListener('pointerdown', function (ev) {
       window._gfPointerDown = true;
       // 999: only the FIRST finger arms the pan test. The second finger of a pinch used to reset
       // the start point, and the first finger's own lead-in could already count as a pan.
       if (Object.keys(_ptrs).length > 1) return;
+      // 1124: swiping the person drawer down is not a map pan. A finger that started on the
+      // sheet, or a leftover event after that swipe, must not end follow.
+      if (_sheetOwnsGesture(ev)) { armed = false; return; }
       sx = ev.clientX; sy = ev.clientY; armed = true; released = false; downAt = Date.now();
     }, { passive: true });
     cv.addEventListener('pointermove', function (ev) {
       if (!armed || released) return;
+      if (_sheetOwnsGesture(ev)) { armed = false; return; }
       if (Object.keys(_ptrs).length > 1) { window._pinchSeen = Date.now(); return; }   // a pinch, not a pan
       if (window._pinchSeen && Date.now() - window._pinchSeen < 400) return;          // last finger lifting off a pinch
       if (Date.now() - downAt < 150) return;   // 999: the second finger of a pinch is usually down within this
@@ -17299,6 +17316,12 @@ function initMap() {
     if (!e.originalEvent) return;               // ignore our own programmatic eases
     // 993: a two-finger gesture also reports a drag; it is a zoom, and keeps the follow.
     try { var _oe = e.originalEvent; if ((_oe.touches && _oe.touches.length > 1) || (window._pinchSeen && Date.now() - window._pinchSeen < 400)) return; } catch (_e0) {}
+    // 1124: collapsing the person drawer is not a map drag.
+    try {
+      if (window._ssSheetDragging || (window._ssSheetGestureUntil && Date.now() < window._ssSheetGestureUntil)) return;
+      var _st = e.originalEvent && e.originalEvent.target;
+      if (_st && _st.closest && _st.closest('#ss-sheet')) return;
+    } catch (_e1) {}
     if (followUid && followUid !== userId) stopFollowing(); // panning away ends follow-me
     if (window._pauseFollow) window._pauseFollow();
     // Let go of the camera the INSTANT a finger lands, not when the pause happens to lapse.
@@ -37797,7 +37820,16 @@ window._voiceMod().then(function (m) {
     var sh = $('ss-sheet'); if (!sh) return;
     sh.classList.add('person');
     window._ssSetStop('half');
-    window._ssFind(uid);
+    // 1124: tapping a pin follows a live person, the same as the old member card. _ssFind
+    // used to fly once and STOP follow, so closing the drawer looked like follow died.
+    try {
+      var mk = (typeof userMarkers !== 'undefined') ? userMarkers[uid] : null;
+      if (mk && mk._isLive && typeof window._followUser === 'function') {
+        window._followUser(uid, (mk && mk._name) || 'them');
+        return;
+      }
+    } catch (e) {}
+    window._ssFind(uid, true);
   };
   window._ssFollowPerson = function (uid) {
     try {
@@ -37808,14 +37840,24 @@ window._voiceMod().then(function (m) {
     } catch (e) { window._ssFind(uid); }
   };
   window._ssRefresh = function () { lastSig = ''; try { render(); } catch (e) {} };
-  window._ssClosePerson = function () { openUid = null; var sh = $('ss-sheet'); if (sh) sh.classList.remove('person'); };
-  window._ssFind = function (uid) {
+  window._ssClosePerson = function () {
+    // 1124: dismissing the person drawer gets it out of the way and KEEPS following them.
+    openUid = null;
+    var sh = $('ss-sheet');
+    if (sh) sh.classList.remove('person');
+    try { window._ssSetStop('peek'); } catch (e) {}
+  };
+  window._ssFind = function (uid, keepFollow) {
     try {
       var mk = userMarkers[uid]; var ll = mk && mk._ll;
       if (!ll && mk && mk.getLngLat) { var g = mk.getLngLat(); ll = [g.lng, g.lat]; }
       if (!ll || typeof map === 'undefined' || !map) return;
-      try { if (typeof followUid !== 'undefined' && followUid && typeof stopFollowing === 'function') stopFollowing(); } catch (e) {}
-      try { if (typeof fitAllInterval !== 'undefined' && fitAllInterval && typeof _stopFitAll === 'function') _stopFitAll(); } catch (e) {}
+      if (!keepFollow) {
+        try { if (typeof followUid !== 'undefined' && followUid && typeof stopFollowing === 'function') stopFollowing(); } catch (e) {}
+        try { if (typeof fitAllInterval !== 'undefined' && fitAllInterval && typeof _stopFitAll === 'function') _stopFitAll(); } catch (e) {}
+      } else {
+        try { if (window._pauseFollow) window._pauseFollow(5000); } catch (e) {}
+      }
       map.flyTo({ center: [ll[0], ll[1]], zoom: Math.max(map.getZoom(), 15), duration: 900,
                   padding: { top: 80, bottom: 280, left: 20, right: 70 } });
     } catch (e) {}
@@ -38096,7 +38138,7 @@ window._voiceMod().then(function (m) {
     return pick || 'peek';
   };
   (function () {
-    var sh = $('ss-sheet'), g = $('ss-grab'), hd = $('ss-head'); if (!sh || !g) return;
+    var sh = $('ss-sheet'), g = $('ss-grab'), hd = $('ss-head'), card = $('ss-card'); if (!sh || !g) return;
     var drag = null, padTimer = 0;
     function peekH() { var v = parseFloat(getComputedStyle(sh).getPropertyValue('--ss-peek')); return isFinite(v) ? v : 148; }
     function halfH() { var v = parseFloat(getComputedStyle(sh).getPropertyValue('--ss-half')); return isFinite(v) ? v : Math.min(window.innerHeight * 0.52, 460); }
@@ -38111,19 +38153,27 @@ window._voiceMod().then(function (m) {
     }
     function start(e) {
       if (e.target && e.target.closest && e.target.closest('button')) return;
+      var fromCard = e.currentTarget === card;
+      if (fromCard && card && card.scrollTop > 0) return;
       var st = state(), y0 = st === 'full' ? 0 : (st === 'half' ? halfY() : peekY());
-      drag = { id: e.pointerId, sy: e.clientY, y0: y0, y: y0, st: st, pts: [{ t: performance.now(), y: e.clientY }], moved: false };
+      drag = { id: e.pointerId, sy: e.clientY, y0: y0, y: y0, st: st, pts: [{ t: performance.now(), y: e.clientY }], moved: false, fromCard: fromCard };
+      window._ssSheetGestureUntil = Date.now() + 800;
       try { e.currentTarget.setPointerCapture(e.pointerId); } catch (x) {}
     }
     function move(e) {
       if (!drag || e.pointerId !== drag.id) return;
       var dy = e.clientY - drag.sy;
       if (!drag.moved && Math.abs(dy) < 6) return;
+      // A person card that can still scroll keeps the swipe until it is at the top and the
+      // finger is moving down to put the drawer away.
+      if (drag.fromCard && card && card.scrollTop > 0) { drag = null; return; }
+      if (drag.fromCard && dy < 0 && card && card.scrollHeight > card.clientHeight + 4) { drag = null; return; }
       if (!drag.moved) {
         drag.moved = true;
         sh.classList.add('dragging');
         window._ssSheetDragging = true;
       }
+      window._ssSheetGestureUntil = Date.now() + 800;
       var ly = peekY(), y = drag.y0 + dy;
       if (y < 0) y = y / 3; else if (y > ly) y = ly + (y - ly) / 3;
       drag.pts.push({ t: performance.now(), y: e.clientY }); if (drag.pts.length > 20) drag.pts.shift();
@@ -38135,18 +38185,24 @@ window._voiceMod().then(function (m) {
       if (!drag || (e && e.pointerId !== drag.id)) return;
       var d = drag; drag = null;
       sh.classList.remove('dragging'); sh.style.transform = '';
+      window._ssSheetGestureUntil = Date.now() + 500;
       // A plain tap on the handle: Peek ↔ Half, Full → Peek.
       if (!d.moved) {
-        if (e && e.type === 'pointerup') setState(window._ssTapStop(d.st));
+        if (e && e.type === 'pointerup' && !d.fromCard) setState(window._ssTapStop(d.st));
         settlePadding();
         return;
       }
       var now = performance.now(), pts = d.pts.filter(function (p) { return now - p.t <= 120; }), vy = 0;
       if (pts.length >= 2) { var a = pts[0], b = pts[pts.length - 1]; if (b.t - a.t >= 16) vy = (b.y - a.y) / (b.t - a.t); }
-      setState(window._ssSnapStop(d.y, vy, halfY(), peekY()));
+      var next = window._ssSnapStop(d.y, vy, halfY(), peekY());
+      setState(next);
+      // Swiping the person drawer down to peek puts it away. Follow stays on.
+      if (next === 'peek' && sh.classList.contains('person')) {
+        try { window._ssClosePerson(); } catch (x) {}
+      }
       settlePadding();
     }
-    [g, hd, $('ss-peek')].forEach(function (el) {
+    [g, hd, $('ss-peek'), card].forEach(function (el) {
       if (!el) return;
       el.addEventListener('pointerdown', start);
       el.addEventListener('pointermove', move);
