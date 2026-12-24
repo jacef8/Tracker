@@ -157,8 +157,8 @@ window._timedOnValue = function (orig) {
 <!-- Mapbox -->
 <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet" />
 <script src="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js"></script>
-<script src="/js/gl-honesty.js?v=1124"></script>
-<script src="/js/gl-gpx.js?v=1124"></script>
+<script src="/js/gl-honesty.js?v=1125"></script>
+<script src="/js/gl-gpx.js?v=1125"></script>
 
 <!-- Firebase -->
 <script type="module">
@@ -382,7 +382,7 @@ window._timedOnValue = function (orig) {
   } catch (e) { console.warn('auth init', e); }
 </script>
 
-<link rel="stylesheet" href="/css/app.css?v=1124" />
+<link rel="stylesheet" href="/css/app.css?v=1125" />
 </head>
 <body>
 <script>/* 1116: one map-first shell. Set before first paint so the old toolbar never flashes. */try{document.body.classList.add('simple-ui','gl-shell')}catch(e){}
@@ -2985,7 +2985,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1124;
+var APP_BUILD = 1125;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -13488,7 +13488,9 @@ window._roomSwitcherRows = function () {
   var now = Date.now(), seen = {}, rows = [];
   Object.keys(circles).forEach(function (key) {
     if (key === groupName || seen[key]) return; seen[key] = 1;
-    var name = _prettyGroup(key);
+    var name = '';
+    try { name = (typeof _cleanName === 'function') ? _cleanName(circles[key]) : String(circles[key] || ''); } catch (e) { name = ''; }
+    if (!name) name = (typeof _prettyGroup === 'function') ? _prettyGroup(key) : key;
     var users = (window._circleUsersAll && window._circleUsersAll[key]) || {};
     // Same resting-aware count as the Home-screen Crew switcher — see comment there.
     var liveCount = 0, restingCount = 0;
@@ -14594,6 +14596,8 @@ window._applyUpdate = function () {
 // Keep this list honest: user-visible changes only. Bug fixes belong here when someone noticed
 // the bug; internals never do. Newest first, and prune entries older than a few weeks.
 var CHANGELOG = [
+  { b: 1125, t: 'Switch circle shows every crew name',
+    d: 'Opening Switch circle lists each crew with its name, not just a letter. Back to Home sits at the top of that list, and a Home button stays on the map so you can leave without hunting through Tools.' },
   { b: 1124, t: 'Talk status stays fully on screen',
     d: 'The walkie-talkie bar now wraps long status lines, including “No answer. Hold the button to leave a voice message,” so the last line is never cut off at the bottom of the phone.' },
   { b: 1124, t: 'Closing a person keeps following them',
@@ -37541,7 +37545,10 @@ window._voiceMod().then(function (m) {
       <span class="n" id="ss-circle-name">Crew</span>
       <svg><use href="#ss-i-down"/></svg>
     </button>
-    <div id="ss-live" role="status"><i></i><span id="ss-live-label">Live</span></div>
+    <div id="ss-top-end">
+      <button id="ss-home" type="button" aria-label="Back to Home" onclick="window._ssHome()"><svg><use href="#ss-i-home"/></svg><span>Home</span></button>
+      <div id="ss-live" role="status"><i></i><span id="ss-live-label">Live</span></div>
+    </div>
   </div>
   <div id="ss-rail">
     <button class="ss-round" id="ss-locate" type="button" aria-label="Center on me" aria-pressed="false" onclick="window._ssLocate()"><svg class="licon"><use href="#ic-target"/></svg><span class="ss-lab">Me</span></button>
@@ -37581,6 +37588,7 @@ window._voiceMod().then(function (m) {
     <div class="bd" onclick="window._ssPopClose()"></div>
     <div class="pan">
       <div class="ph"><h2 id="ss-pop-t"></h2><button class="ss-round" type="button" aria-label="Close" onclick="window._ssPopClose()"><svg><use href="#ss-i-x"/></svg></button></div>
+      <button type="button" id="ss-pop-home" hidden onclick="window._ssHome()"><svg><use href="#ss-i-home"/></svg><span>Back to Home</span></button>
       <div class="pl" id="ss-pop-l"></div>
     </div>
   </div>
@@ -37937,7 +37945,11 @@ window._voiceMod().then(function (m) {
     syncRailBtns();
   };
   window._ssPlaces = function () { try { window._openPlacesManager(groupName, (typeof _prettyGroup === 'function') ? _prettyGroup(groupName) : groupName); } catch (e) {} };
-  window._ssHome = function () { var b = $('switch-group-btn'); if (b) b.click(); };
+  window._ssHome = function () {
+    try { window._ssPopClose(); } catch (e) {}
+    try { var d = $('ss-tools-drawer'), t = $('ss-tools'); if (d) d.classList.remove('on'); if (t) { t.classList.remove('on'); t.setAttribute('aria-expanded', 'false'); } } catch (e2) {}
+    var b = $('switch-group-btn'); if (b) b.click();
+  };
   window._ssLocate = function () {
     try {
       window._followPausedUntil = 0;
@@ -37997,8 +38009,17 @@ window._voiceMod().then(function (m) {
     }
   };
   // 1046: Simple-style pop-up, shared by "Switch circle" and "Map style".
-  function pop(title, html) { var p = $('ss-pop'); if (!p) return; $('ss-pop-t').textContent = title; $('ss-pop-l').innerHTML = html; p.classList.add('on'); }
-  window._ssPopClose = function () { var p = $('ss-pop'); if (p) p.classList.remove('on'); };
+  function pop(title, html, home) {
+    var p = $('ss-pop'); if (!p) return;
+    $('ss-pop-t').textContent = title;
+    $('ss-pop-l').innerHTML = html;
+    var hb = $('ss-pop-home'); if (hb) hb.hidden = !home;
+    p.classList.add('on');
+  }
+  window._ssPopClose = function () {
+    var p = $('ss-pop'); if (p) p.classList.remove('on');
+    var hb = $('ss-pop-home'); if (hb) hb.hidden = true;
+  };
   function initial(n) { var c = String(n || '?').trim().charAt(0); return esc(c ? c.toUpperCase() : '?'); }
   window._ssCircle = function () {
     try {
@@ -38012,7 +38033,7 @@ window._voiceMod().then(function (m) {
              '<svg class="ss-go"><use href="#ss-i-down" transform="rotate(-90 12 12)"/></svg></div>';
       });
       if (!rows.length) h += '<div class="ss-note">This is your only circle. Other circles you join will show up here.</div>';
-      pop('Switch circle', h);
+      pop('Switch circle', h, true);
     } catch (e) { try { window._openRoomSwitcher(); } catch (x) {} }
   };
   window._ssPickCircle = function (el) {
