@@ -24,6 +24,49 @@ import {
   Track,
 } from 'https://cdn.jsdelivr.net/npm/livekit-client@2/+esm';
 
+// ── Pure helpers (exercised by tools/voice1121.test.mjs) ──────────────────
+// Kept in this file so the hashed production bundle stays a single module.
+export function voiceBackoffMs(attempt, baseMs, capMs) {
+  const n = Math.max(0, attempt | 0);
+  const base = baseMs || 2000;
+  const cap = capMs || 30000;
+  return Math.min(base * Math.pow(2, Math.min(n, 4)), cap);
+}
+export function isWatchVoiceRoom(roomName) {
+  return /^gv_dev_.+_ALL$/.test(String(roomName || ''));
+}
+// LiveKit allows one connection per identity. If a phone ever joined a watch
+// room with the watch's own id, the SFU would kick one of them. Suffix the
+// phone identity in that collision case; normal phone ids never match watch_*.
+export function voiceIdentity(phoneId, roomName) {
+  const id = String(phoneId || '');
+  const m = /^gv_dev_(.+)_ALL$/.exec(String(roomName || ''));
+  if (m && m[1] && id && id === m[1]) return id + '__phone';
+  return id;
+}
+export function tokenExpiryMs(jwt) {
+  try {
+    const part = String(jwt || '').split('.')[1];
+    if (!part) return 0;
+    const pad = part.replace(/-/g, '+').replace(/_/g, '/');
+    const json = JSON.parse(atob(pad));
+    return json && json.exp ? json.exp * 1000 : 0;
+  } catch (e) { return 0; }
+}
+export function pttLatch(held, event) {
+  const ev = String(event || '');
+  if (ev === 'down') return { held: true, transmit: true };
+  if (ev === 'up' || ev === 'cancel' || ev === 'blur' || ev === 'hidden' || ev === 'pagehide') {
+    return { held: false, transmit: false };
+  }
+  return { held: !!held, transmit: !!held };
+}
+export function roomNeedsReconnect(roomState, sessionOpen) {
+  if (!sessionOpen) return false;
+  const st = String(roomState || '');
+  return !st || st === 'disconnected' || st === 'disconnecting';
+}
+
 // ── Module-level session state (the connection lives here, above the bar) ──
 let room = null;          // active LiveKit Room, or null
 let session = null;       // { room, identity, name, partnerName, listen }
@@ -47,6 +90,8 @@ let barMin = false;          // minimized bar (mic bubble only) — auto-joins s
 // single identity -- "connected", but nobody heard anything.
 let _connGen = 0;
 let _reMinTimer = null;      // re-minimize after an auto-expand once the talking stops
+let _tokenRefreshTimer = null;
+let _pttSafetyBound = false;
 
 function emit(evt) {
   listeners.forEach((cb) => { try { cb(evt); } catch (e) { /* ignore */ } });
@@ -279,12 +324,14 @@ export function unlockAudio() {
 // Initiator path (from a tap) primes the mic. Receiver path (`listen:true`,
 // auto-join) connects to hear, and acquires the mic only when the user taps PTT.
 export function openVoice(opts) {
-  const { room: roomName, identity, name, partnerName, livekitUrl, tokenEndpoint, listen, show } = opts || {};
+  const { room: roomName, name, partnerName, livekitUrl, tokenEndpoint, listen, show } = opts || {};
+  let identity = opts && opts.identity;
   if (!roomName || !identity || !livekitUrl || !tokenEndpoint) {
     console.error('[voice] openVoice missing required fields', opts);
     emit({ type: 'error', message: 'voice not configured' });
     return;
   }
+  identity = voiceIdentity(identity, roomName);
   if (session && session.room === roomName && (room || session._connecting)) { if (show) session.show = true; if (show || !listen || !session.listen || session.show) showBar(); return; }
   if (room) { try { room.disconnect(); } catch (e) {} room = null; }
   _connGen++;
@@ -320,6 +367,7 @@ export function leaveVoice() {
   _connGen++;
   try { if (_waitTimer) { clearTimeout(_waitTimer); _waitTimer = null; } } catch (e) {}
   try { if (_talkReconnectTimer) { clearTimeout(_talkReconnectTimer); _talkReconnectTimer = null; } } catch (e) {}
+  try { if (_tokenRefreshTimer) { clearTimeout(_tokenRefreshTimer); _tokenRefreshTimer = null; } } catch (e) {}
   _talkReconnects = 0;
   if (room) { try { room.disconnect(); } catch (e) {} }
   room = null;
@@ -336,15 +384,58 @@ export function leaveVoice() {
 let monRooms = {};   // deviceId -> { room, name, talking }
 let monHearOthers = true;   // play other people talking to the device, not just the device itself
 
+function _sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+
 async function mintToken(endpoint, roomName, identity, name) {
-  const res = await fetch(endpoint, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ room: roomName, identity, name }),
-  });
-  if (!res.ok) throw new Error('token endpoint ' + res.status);
-  const data = await res.json();
-  if (!data.token) throw new Error('no token in response');
-  return data.token;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    let timer = null;
+    try {
+      const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      if (ctrl) timer = setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 12000);
+      const res = await fetch(endpoint, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room: roomName, identity, name }),
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      if (!res.ok) throw new Error('token endpoint ' + res.status);
+      const data = await res.json();
+      if (!data.token) throw new Error('no token in response');
+      return data.token;
+    } catch (e) {
+      lastErr = e;
+      if (attempt < 3) await _sleep(voiceBackoffMs(attempt, 400, 4000));
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  throw lastErr || new Error('token mint failed');
+}
+
+function _armTokenRefresh(token) {
+  try { if (_tokenRefreshTimer) { clearTimeout(_tokenRefreshTimer); _tokenRefreshTimer = null; } } catch (e) {}
+  const exp = tokenExpiryMs(token);
+  if (!exp) return;
+  const wait = Math.max(15000, exp - Date.now() - 60000);
+  _tokenRefreshTimer = setTimeout(() => {
+    _tokenRefreshTimer = null;
+    if (!session || !room) return;
+    emit({ type: 'diag', message: 'voice token near expiry — reconnecting' });
+    try { room.disconnect(); } catch (e) {}
+  }, wait);
+}
+
+function _scheduleTalkReconnect(why) {
+  if (!session) return;
+  if (_talkReconnectTimer) return;
+  const delay = voiceBackoffMs(_talkReconnects, 2000, 30000);
+  _talkReconnects++;
+  setTalker((why || 'reconnecting') + '…', '#f0a500');
+  emit({ type: 'diag', message: (why || 'reconnect') + ' in ' + delay + 'ms' });
+  _talkReconnectTimer = setTimeout(() => {
+    _talkReconnectTimer = null;
+    try { if (session) connectVoice(); } catch (e) {}
+  }, delay);
 }
 
 // devices: [{ id, name }]. Reconciles: joins new ones, drops removed ones, leaves the rest.
@@ -475,7 +566,7 @@ export async function startDeviceMonitor(opts) {
   const { devices, identity, livekitUrl, tokenEndpoint, hearOthers } = opts || {};
   if (!devices || !livekitUrl || !tokenEndpoint || !identity) return;
   monHearOthers = (hearOthers !== false);   // false = only play the DEVICE's own audio, not other people
-  monLastOpts = { livekitUrl, tokenEndpoint, identity, hearOthers };
+  monLastOpts = { livekitUrl, tokenEndpoint, identity: voiceIdentity(identity, ''), hearOthers };
   const wanted = {};
   devices.forEach((d) => { if (d && d.id) wanted[d.id] = d.name || 'device'; });
   monWanted = wanted;
@@ -513,21 +604,14 @@ async function connectVoice() {
 
   let token;
   try {
-    const res = await fetch(session.tokenEndpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ room: session.room, identity: session.identity, name: session.name }),
-    });
-    if (!res.ok) throw new Error('token endpoint ' + res.status);
-    const data = await res.json();
-    token = data.token;
-    if (!token) throw new Error('no token in response');
+    token = await mintToken(session.tokenEndpoint, session.room, session.identity, session.name);
   } catch (e) {
     _sess._connecting = false;
     if (_gen !== _connGen) return;
     console.error('[voice] token mint failed', e);
-    setTalker('token error', '#f85149');
-    emit({ type: 'error', message: 'token mint failed: ' + e.message });
+    setTalker('voice token failed — retrying', '#f85149');
+    emit({ type: 'error', message: 'token mint failed: ' + ((e && e.message) || e) });
+    _scheduleTalkReconnect('token retry');
     return;
   }
 
@@ -612,14 +696,8 @@ async function connectVoice() {
   room.on(RoomEvent.Disconnected, () => {
     if (room !== _thisRoom) return;              // superseded by a newer room (switch or leave)
     if (!session) return;                        // leaveVoice() nulls session — an intentional exit
-    setTalker('reconnecting…', '#f0a500');
-    if (_talkReconnectTimer) return;             // already scheduled
-    const delay = Math.min(2000 * Math.pow(2, Math.min(_talkReconnects, 4)), 30000);
-    _talkReconnects++;
-    _talkReconnectTimer = setTimeout(() => {
-      _talkReconnectTimer = null;
-      try { if (session) connectVoice(); } catch (e) {}
-    }, delay);
+    if (micOn) { try { setPtt(false); } catch (e) {} }
+    _scheduleTalkReconnect('reconnecting');
   });
 
   try {
@@ -639,6 +717,7 @@ async function connectVoice() {
     if (room.canPlaybackAudio === false) showAudioBlocked();
     _syncCarAudio();   // keep the car radio alive — don't let this read as a phone call
     _talkReconnects = 0;   // a clean connect resets the backoff ladder
+    _armTokenRefresh(token);
     // Caller feedback: if this is an outgoing call (not a listen-only auto-join) and nobody has
     // joined after 20s, stop implying "connecting" forever — the callee got a push notification.
     try { if (_waitTimer) { clearTimeout(_waitTimer); _waitTimer = null; } } catch (e) {}
@@ -657,8 +736,9 @@ async function connectVoice() {
     _sess._connecting = false;
     if (room !== _thisRoom) return;
     console.error('[voice] connect failed', e);
-    setTalker('connect failed', '#f85149');
+    setTalker('connect failed — retrying', '#f85149');
     emit({ type: 'error', message: 'connect failed: ' + e.message });
+    _scheduleTalkReconnect('connect retry');
   }
 }
 
@@ -867,6 +947,31 @@ function injectStylesOnce() {
 }
 
 let _pttNative = false, _pttHeld = false, _pttFallbackT = null;
+function _pttSafetyRelease() {
+  const next = pttLatch(_pttHeld, 'cancel');
+  if (!_pttHeld && !micOn) return;
+  _pttHeld = next.held;
+  try { clearTimeout(_pttFallbackT); } catch (e) {}
+  if (_pttNative) { try { window.GLPushToTalk.endTransmit(); } catch (_) {} }
+  _pttNative = false;
+  try { setPtt(false); } catch (e) {}
+}
+function _bindPttSafetyOnce() {
+  if (_pttSafetyBound || typeof window === 'undefined') return;
+  _pttSafetyBound = true;
+  const release = () => { try { _pttSafetyRelease(); } catch (e) {} };
+  window.addEventListener('pointerup', release);
+  window.addEventListener('pointercancel', release);
+  window.addEventListener('touchend', release);
+  window.addEventListener('touchcancel', release);
+  window.addEventListener('blur', release);
+  window.addEventListener('pagehide', release);
+  try {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) release();
+    });
+  } catch (e) {}
+}
 function renderBar() {
   injectStylesOnce();
   removeBar();
@@ -890,6 +995,7 @@ function renderBar() {
   document.body.classList.add('gv-active');   // lets the page lift its bottom toolbar above the voice bar
 
   const ptt = barEl.querySelector('#gv-ptt');
+  _bindPttSafetyOnce();
   // HOLD to talk (phone only — the watch keeps its own tap-to-toggle, unrelated code path):
   // press starts transmitting, release stops. setPointerCapture on press guarantees the
   // matching pointerup/pointercancel still reaches THIS element even if the finger slides off
@@ -899,6 +1005,7 @@ function renderBar() {
   // the gesture on some mobile browsers.
   const _pttDown = (e) => {
     e.preventDefault(); e.stopPropagation();
+    if (_pttHeld) return;   // touch + pointer both fire on some phones; the first one owns the hold
     // pointerId only exists on pointer events; touch events set natural capture on their own.
     try { if (e.pointerId != null && ptt.setPointerCapture) ptt.setPointerCapture(e.pointerId); } catch (_) {}
     // iOS 16+ Push to Talk framework owns the transmit (system audio session + UI); it calls back
@@ -913,17 +1020,20 @@ function renderBar() {
         window.GLPushToTalk.beginTransmit();
         clearTimeout(_pttFallbackT);
         _pttFallbackT = setTimeout(() => { if (_pttHeld && !micOn) { _pttNative = false; setPtt(true); } }, 700);
-        _pttHeld = true;
+        _pttHeld = pttLatch(false, 'down').held;
         return;
       }
     } catch (_) {}
-    _pttNative = false; _pttHeld = true;
+    _pttNative = false; _pttHeld = pttLatch(false, 'down').held;
     setPtt(true);
   };
   const _pttUp = (e) => {
     e.preventDefault(); e.stopPropagation();
-    _pttHeld = false; clearTimeout(_pttFallbackT);
+    if (!_pttHeld && !micOn) return;
+    _pttHeld = pttLatch(true, (e && e.type === 'pointercancel') || (e && e.type === 'touchcancel') ? 'cancel' : 'up').held;
+    clearTimeout(_pttFallbackT);
     if (_pttNative) { try { window.GLPushToTalk.endTransmit(); } catch (_) {} }
+    _pttNative = false;
     setPtt(false);   // harmless if Apple already released it
   };
   // TOUCH events first — on iOS these fire immediately and reliably, whereas pointer events can lag
@@ -962,3 +1072,26 @@ function escapeHtml(s) {
 // Re-assert the audio session after something else releases it (clip playback finishing shares
 // the same 'clip' reason as the iOS idle-listen session).
 export function resyncAudio() { try { _syncVoiceService(true); } catch (e) {} }
+
+// Coming back from background, a network hop, or a locked iPhone: unlock playback again
+// and rebuild a room LiveKit already gave up on. Safe to call from visibility/online/pageshow.
+export function resumeVoice() {
+  try { unlockAudio(); } catch (e) {}
+  try {
+    if (session && roomNeedsReconnect(room && room.state, true) && !_sessConnecting()) {
+      _scheduleTalkReconnect('resume');
+    } else if (room) {
+      try { room.startAudio(); } catch (e) {}
+    }
+  } catch (e) {}
+  try {
+    Object.keys(monWanted).forEach((id) => {
+      const slot = monRooms[id];
+      if (slot && slot.room) { try { slot.room.startAudio(); } catch (e) {} }
+      else if (monLastOpts) { try { connectOneMonitor(id, monWanted[id]); } catch (e) {} }
+    });
+  } catch (e) {}
+}
+function _sessConnecting() {
+  try { return !!(session && session._connecting); } catch (e) { return false; }
+}
