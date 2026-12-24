@@ -25,7 +25,7 @@ mkdirSync('public/dist', { recursive: true });
 const manifest = {};
 const report = { before: {}, after: {} };
 
-for (const [src, kind] of [['public/css/app.css', 'css'], ['public/js/gl-honesty.js', 'js'], ['public/voice.js', 'js']]) {
+for (const [src, kind] of [['public/css/app.css', 'css'], ['public/js/gl-honesty.js', 'js'], ['public/js/gl-gpx.js', 'js'], ['public/voice.js', 'js']]) {
   if (!existsSync(src)) continue;
   const raw = readFileSync(src, 'utf8');
   const out = kind === 'css' ? stripCss(raw) : stripJs(raw);
@@ -45,6 +45,9 @@ if (manifest['public/css/app.css']) {
 }
 if (manifest['public/js/gl-honesty.js']) {
   indexOut = indexOut.replace(/\/js\/gl-honesty\.js\?v=\d+/g, manifest['public/js/gl-honesty.js']);
+}
+if (manifest['public/js/gl-gpx.js']) {
+  indexOut = indexOut.replace(/\/js\/gl-gpx\.js\?v=\d+/g, manifest['public/js/gl-gpx.js']);
 }
 writeCompressed('public/dist/index.html', indexOut);
 report.before['public/index.html'] = {
