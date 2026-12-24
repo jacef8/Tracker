@@ -157,7 +157,7 @@ window._timedOnValue = function (orig) {
 <!-- Mapbox -->
 <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet" />
 <script src="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js"></script>
-<script src="/js/gl-honesty.js?v=1119"></script>
+<script src="/js/gl-honesty.js?v=1120"></script>
 
 <!-- Firebase -->
 <script type="module">
@@ -381,7 +381,7 @@ window._timedOnValue = function (orig) {
   } catch (e) { console.warn('auth init', e); }
 </script>
 
-<link rel="stylesheet" href="/css/app.css?v=1119" />
+<link rel="stylesheet" href="/css/app.css?v=1120" />
 </head>
 <body>
 <script>/* 1116: one map-first shell. Set before first paint so the old toolbar never flashes. */try{document.body.classList.add('simple-ui','gl-shell')}catch(e){}
@@ -2957,7 +2957,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1119;
+var APP_BUILD = 1120;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -3005,7 +3005,7 @@ window._mapFail = function (e, lost) {
     if (!window._mapFailShown) window._mapFailShown = setTimeout(function () {
       try { toast("The map can't draw on this phone right now. Force stop GroundLink in Settings → Apps, then open it again.", 15000); } catch (e2) {}
     }, 1500);
-    try { if (typeof window._writeDiag === 'function') window._writeDiag(); } catch (e3) {}
+    try { if (typeof window._writeDiag === 'function') window._writeDiag(true); } catch (e3) {}
   } catch (e4) {}
 };
 window._markOpen = function (k) {
@@ -13589,7 +13589,7 @@ window._crewWatched = function () {
       }
     } catch (e) {}
   };
-  setInterval(function () { window._watchTick(false); }, 2000);
+  setInterval(function () { window._watchTick(false); }, 20000);
   try { document.addEventListener('visibilitychange', function () { window._watchTick(true); }); } catch (e) {}
   try { window.addEventListener('pagehide', function () { if (lastKey) { clear(lastKey); lastKey = ''; } }); } catch (e) {}
 })();
@@ -19839,10 +19839,17 @@ function startLocationSharing() {
 
   // ── Diagnostics: each device reports its live status to gl/<group>/diag/<uid> so the
   // admin Debug tab can show what's really happening (native? bg service? GPS flowing?).
-  window._writeDiag = function() {
+  window._writeDiag = function(force) {
     try {
       if (!(db && groupName && userId)) return;
       var now = Date.now();
+      // Diagnostics are for the admin Debug tab. A tap, a 60 s timer, or a native fix
+      // used to rewrite this node constantly. Keep the first write, then at most every
+      // 8 minutes unless someone has Debug open or a real map failure asked for force.
+      if (!force && !window._diagAdminOpen) {
+        if (document.hidden) return;
+        if (window._diagLastWrite && now - window._diagLastWrite < 8 * 60000) return;
+      }
       fbSet(fbRef(db, 'gl/' + groupName + '/diag/' + userId), {
         name: userName || '',
         native: _isNativeApp(),
@@ -19977,18 +19984,14 @@ function startLocationSharing() {
       window._diagLastWrite = now;
     } catch (e) {}
   };
-  // This is diagnostics-only (admin Debug tab), read by nobody most of the time — 15s meant
-  // every device did a Firebase write, forever, purely so an admin COULD look. Widened to 60s;
-  // visibilitychange still fires an immediate write whenever the app comes to front, so the
-  // data is fresh exactly when someone's actually about to look at it.
+  // Diagnostics stay on-demand for ordinary phones: first write on room open, then
+  // _writeDiag itself refuses repeats inside 8 minutes. Debug keeps the 60 s cadence.
   clearInterval(window._diagTimer);
   window._diagTimer = setInterval(function () {
     if (document.hidden) return;
-    var every = window._diagAdminOpen ? 60000 : 8 * 60000;
-    if (Date.now() - (window._diagLastWrite || 0) < every) return;
     window._writeDiag();
   }, 60000);
-  window._writeDiag();
+  window._writeDiag(true);
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) return;
     if (window._diagAdminOpen || Date.now() - (window._diagLastWrite || 0) > 8 * 60000) window._writeDiag();
@@ -23602,7 +23605,7 @@ window._explainGps = function () {
     _confirm(msg, function () {}, { yes: 'OK', hideNo: true });
   } catch (e) {}
 };
-try { setInterval(function () { window._updateGpsChip(); }, 2000); } catch (e) {}
+try { setInterval(function () { if (!document.hidden) window._updateGpsChip(); }, 8000); } catch (e) {}
 window._openPinAt = function (lng, lat, note) {
   try {
     pendingCoords = { lng: lng, lat: lat };
@@ -26817,7 +26820,7 @@ try {
   setInterval(function () { try { if (localStorage.getItem('gl_roadq')) window._rdFlush(); } catch (e) {} }, 20000);
   setTimeout(function () { window._rdFlush(); }, 5000);
 } catch (e) {}
-setInterval(function () { try { var b = document.getElementById('layer-roadtable-btn'); if (b) b.style.display = window._rdTableOK && window._rdTableOK() ? 'flex' : 'none'; } catch (e) {} }, 1500);
+setInterval(function () { try { if (document.hidden) return; var b = document.getElementById('layer-roadtable-btn'); if (b) b.style.display = window._rdTableOK && window._rdTableOK() ? 'flex' : 'none'; } catch (e) {} }, 8000);
 setInterval(function () {
   try {
     var g = (typeof groupName !== 'undefined' && groupName) || '';
@@ -33077,7 +33080,8 @@ function _gfPublish(center, zoom, force) {
     && prev.zoom === zoom;
   window._gfTarget = { center: c, zoom: zoom };
   if (!same) window._gfSettled = false;
-  window._gfStartLoop();
+  // A settled camera does not need a 60 fps loop. Restart only when the target moved.
+  if (!window._gfSettled) window._gfStartLoop();
 }
 // Hold whatever zoom the camera is already heading for. Reading map.getZoom() fresh each tick
 // instead lets the target creep along behind the loop's own easing, which never settles.
@@ -33145,7 +33149,7 @@ window._msAgeTick = function () {
 window._msAgeStart = function () {
   try {
     if (window._msAgeTimer) return;
-    window._msAgeTimer = setInterval(window._msAgeTick, 1000);
+    window._msAgeTimer = setInterval(function () { if (!document.hidden) window._msAgeTick(); }, 5000);
     window._msAgeTick();
   } catch (e) {}
 };
@@ -33850,6 +33854,7 @@ window._gfFarInclude = function () {
   try { window._followPausedUntil = 0; window._groupFollowUserZoomed = false; _groupFollowTick(true); } catch (e) {}
 };
 function _groupFollowTick(force) {
+  if (!force && document.hidden) return true; // camera work is wasted behind a locked screen
   if (!force && Date.now() < (window._followPausedUntil || 0)) return true; // user is interacting — don't stomp
   // ACTIVE members drive the fit; stale ones are collected separately as a fallback only.
   // Framing everybody meant one member who stopped reporting 14 hours ago and 200 miles away
@@ -34226,7 +34231,7 @@ function _gfLoop() {
     // fired. Yielding on pointerdown is what lets the very first drag through.
     if (window._gfPointerDown) return;
     if (Date.now() < (window._followPausedUntil || 0)) return;   // yield to a manual pan
-    if (document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible') { window._gfLoopOn = false; return; }
     var c = map.getCenter(), z = map.getZoom();
     var dLng = t.center.lng - c.lng, dLat = t.center.lat - c.lat, dz = t.zoom - z;
     // 1118: settle on SCREEN pixels, not 1e-7 degrees. Headless measurement on a still
@@ -34254,6 +34259,9 @@ function _gfLoop() {
           try { map.jumpTo({ center: [t.center.lng, t.center.lat], zoom: t.zoom }); } finally { window._gfCamDriving = false; }
         }
       }
+      // 1120: stop the frame loop once the camera is parked. The 1118 settle already
+      // skipped jumpTo, but rAF kept waking the phone 60 times a second on a still crew.
+      window._gfLoopOn = false;
       return;
     }
     window._gfSettled = false;
@@ -34273,10 +34281,19 @@ function _gfLoop() {
 }
 window._gfStartLoop = function () {
   if (window._gfLoopOn) return;
+  if (document.visibilityState !== 'visible') return;
   window._gfLoopOn = true;
   requestAnimationFrame(_gfLoop);
 };
 window._gfStopLoop = function () { window._gfLoopOn = false; window._gfTarget = null; window._gfSettled = false; };
+try {
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && window._gfTarget && typeof fitAllInterval !== 'undefined' && fitAllInterval) {
+      window._gfSettled = false;
+      window._gfStartLoop();
+    }
+  });
+} catch (e) {}
 function _gfEase(opts) {
   try {
     // No settle margin. A margin means the next tick is skipped and the camera stands still
@@ -37534,7 +37551,10 @@ window._voiceMod().then(function (m) {
     }
   }
   window._ssSyncRail = syncRailBtns;
-  setInterval(syncRailBtns, 700);
+  // Rail lock state used to poll every 700 ms. Follow taps already call syncRailBtns;
+  // a 4 s visible-only sweep is enough to catch a pan that released the lock.
+  setInterval(function () { if (!document.hidden) syncRailBtns(); }, 4000);
+  try { document.addEventListener('visibilitychange', function () { if (!document.hidden) syncRailBtns(); }); } catch (e) {}
   // 1118: Me and Crew are locks, not mystery icons. One tap starts the lock, a second tap
   // (or a manual pan) releases it. Follow-my-picks stays on the crew sheet.
   window._ssFollowTap = function () {
@@ -38095,7 +38115,7 @@ window._voiceMod().then(function (m) {
       }
     } catch (e) {}
   };
-  setInterval(function () { window._tripDraw(); }, 3000);
+  setInterval(function () { if (!document.hidden) window._tripDraw(); }, 8000);
   // The web app writes its whole row on every report (fbSet), which would wipe dest each time.
   // The report carries the latest dest along instead (see _fixPayload).
   var lastDest = null;

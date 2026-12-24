@@ -223,6 +223,31 @@ self.addEventListener('fetch', e => {
     return;
   }
 
+  // County overlays are large and almost never change. Keep the last copy for a week
+  // so a second look at parcels does not pull another megabyte on one bar of signal.
+  if (/\.geojson$/i.test(url.pathname)) {
+    e.respondWith((async function () {
+      var cached = await caches.match(e.request);
+      var cachedAt = cached ? parseInt(cached.headers.get('sw-cached-at') || '0', 10) : 0;
+      if (cached && Date.now() - cachedAt < 7 * 24 * 60 * 60 * 1000) return cached;
+      try {
+        var resp = await fetch(e.request);
+        try {
+          var clone = resp.clone();
+          var headers = new Headers(clone.headers);
+          headers.set('sw-cached-at', Date.now().toString());
+          var body = await clone.blob();
+          var c = await caches.open(CACHE);
+          await c.put(e.request, new Response(body, { status: clone.status, statusText: clone.statusText, headers: headers }));
+        } catch (e2) {}
+        return resp;
+      } catch (err) {
+        return cached || new Response('', { status: 504 });
+      }
+    })());
+    return;
+  }
+
   // Other same-origin assets — network-first, 5 min cache fallback
   e.respondWith(
     fetch(e.request)

@@ -14,39 +14,83 @@ app.set('trust proxy', true);
 
 app.use(express.json({ limit: '64kb' }));
 
-// Brotli when the client accepts it, gzip otherwise. GeoJSON overlays are multi-megabyte
-// and were previously sent uncompressed from this process.
+// Brotli when the client accepts it, gzip otherwise. Prefer the precompressed copies
+// written by tools/build-web.mjs so a phone open does not wait on quality-11 brotli.
+function _publicFile(urlPath) {
+  var rel = urlPath === '/' || urlPath === '/index.html' ? 'index.html' : urlPath.replace(/^\//, '');
+  var distIndex = path.join(__dirname, 'public', 'dist', 'index.html');
+  if (rel === 'index.html' && fs.existsSync(distIndex)) return distIndex;
+  if (rel === 'sw.js') {
+    var distSw = path.join(__dirname, 'public', 'dist', 'sw.js');
+    if (fs.existsSync(distSw)) return distSw;
+  }
+  if (/\.geojson$/i.test(rel)) {
+    var distGeo = path.join(__dirname, 'public', 'dist', path.basename(rel));
+    if (fs.existsSync(distGeo)) return distGeo;
+  }
+  try {
+    var man = JSON.parse(fs.readFileSync(path.join(__dirname, 'public', 'dist', 'manifest.json'), 'utf8'));
+    var mapped = man['public/' + rel];
+    if (mapped) {
+      var hashed = path.join(__dirname, 'public', mapped.replace(/^\//, ''));
+      if (hashed.indexOf(path.join(__dirname, 'public')) === 0 && fs.existsSync(hashed)) return hashed;
+    }
+  } catch (e) {}
+  var direct = path.join(__dirname, 'public', rel);
+  if (direct.indexOf(path.join(__dirname, 'public')) !== 0) return null;
+  return direct;
+}
+function _cacheFor(urlPath, reqUrl) {
+  if (/\.(js|css)$/i.test(urlPath) && (/[?&]v=/.test(reqUrl || '') || /\.[a-f0-9]{10}\.(js|css)$/i.test(urlPath))) {
+    return 'public, max-age=31536000, immutable';
+  }
+  if (/\.html$/i.test(urlPath) || urlPath === '/' || /version\.json$|native-latest\.json$|sw\.js$/i.test(urlPath)) {
+    return 'no-store, no-cache, must-revalidate';
+  }
+  if (/\.geojson$/i.test(urlPath)) return 'public, max-age=604800';
+  return null;
+}
 app.use(function compressStatic(req, res, next) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
   var urlPath = (req.path || '').split('?')[0];
   if (!/\.(html|js|css|json|geojson|svg|txt|map)$/i.test(urlPath) && urlPath !== '/') return next();
+  var file = _publicFile(urlPath);
+  if (!file) return next();
   var accept = String(req.headers['accept-encoding'] || '');
   var wantsBr = /\bbr\b/.test(accept);
   var wantsGzip = /\bgzip\b/.test(accept);
-  if (!wantsBr && !wantsGzip) return next();
-  var file = urlPath === '/' ? path.join(__dirname, 'public', 'index.html')
-           : path.join(__dirname, 'public', urlPath.replace(/^\//, ''));
-  if (file.indexOf(path.join(__dirname, 'public')) !== 0) return next();
   fs.stat(file, function (err, st) {
     if (err || !st.isFile()) return next();
-    var raw = fs.createReadStream(file);
-    var enc = wantsBr ? 'br' : 'gzip';
-    res.setHeader('Content-Encoding', enc);
-    res.setHeader('Vary', 'Accept-Encoding');
+    var cache = _cacheFor(urlPath === '/' ? '/index.html' : urlPath, req.url);
+    if (cache) res.setHeader('Cache-Control', cache);
+    if (/sw\.js$/i.test(file) || /\/sw\.js$/i.test(urlPath)) {
+      res.setHeader('Service-Worker-Allowed', '/');
+      res.setHeader('Cache-Control', 'no-cache');
+    }
     if (/\.geojson$/i.test(file)) res.setHeader('Content-Type', 'application/geo+json');
     else if (/\.html$/i.test(file) || urlPath === '/') res.setHeader('Content-Type', 'text/html; charset=utf-8');
     else if (/\.js$/i.test(file)) res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
     else if (/\.css$/i.test(file)) res.setHeader('Content-Type', 'text/css; charset=utf-8');
     else if (/\.json$/i.test(file)) res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    if (/\.(js|css)$/i.test(file) && /[?&]v=/.test(req.url || '')) {
-      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    } else if (/\.html$/i.test(file) || urlPath === '/' || /version\.json$|native-latest\.json$|sw\.js$/i.test(file)) {
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-    } else if (/\.geojson$/i.test(file)) {
-      res.setHeader('Cache-Control', 'public, max-age=300');
+    res.setHeader('Vary', 'Accept-Encoding');
+    var pre = wantsBr && fs.existsSync(file + '.br') ? file + '.br'
+            : wantsGzip && fs.existsSync(file + '.gz') ? file + '.gz'
+            : null;
+    if (pre) {
+      res.setHeader('Content-Encoding', pre.endsWith('.br') ? 'br' : 'gzip');
+      if (req.method === 'HEAD') { res.end(); return; }
+      fs.createReadStream(pre).pipe(res);
+      return;
     }
-    if (req.method === 'HEAD') { res.end(); raw.destroy(); return; }
-    raw.pipe(wantsBr ? zlib.createBrotliCompress() : zlib.createGzip()).pipe(res);
+    if (!wantsBr && !wantsGzip) {
+      if (req.method === 'HEAD') { res.end(); return; }
+      fs.createReadStream(file).pipe(res);
+      return;
+    }
+    var enc = wantsBr ? 'br' : 'gzip';
+    res.setHeader('Content-Encoding', enc);
+    if (req.method === 'HEAD') { res.end(); return; }
+    fs.createReadStream(file).pipe(wantsBr ? zlib.createBrotliCompress() : zlib.createGzip()).pipe(res);
   });
 });
 
@@ -2419,9 +2463,10 @@ app.use(express.static(path.join(__dirname, 'public'), {
     }
     if (filePath.endsWith('.geojson')) {
       res.setHeader('Content-Type', 'application/geo+json');
-      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.setHeader('Cache-Control', 'public, max-age=604800');
     }
-    if (/[\\/](css|js)[\\/]/.test(filePath) && /\.(css|js)$/.test(filePath)) {
+    if ((/[\\/](css|js|dist)[\\/]/.test(filePath) && /\.(css|js)$/.test(filePath))
+        || /\.[a-f0-9]{10}\.(css|js)$/.test(filePath)) {
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     }
   }
@@ -2557,7 +2602,8 @@ if (adminDb) {
 
 app.get('*', function(req, res) {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  var built = path.join(__dirname, 'public', 'dist', 'index.html');
+  res.sendFile(fs.existsSync(built) ? built : path.join(__dirname, 'public', 'index.html'));
 });
 app.listen(PORT, function() {
   console.log('GroundLink on port ' + PORT);
