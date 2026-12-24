@@ -304,6 +304,17 @@ self.addEventListener('push', function(e) {
     }
     var isSOS = data.type === 'sos';
     var title = data.title || 'GroundLink';
+    // 1122: if GroundLink is on screen, the page shows the incoming-talk banner.
+    // A second OS notification on top of that is noise.
+    if (data.type === 'voice' && (data.kind === 'call' || data.kind === 'channel' || data.voiceRoom)) {
+      var vis = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (var vi = 0; vi < vis.length; vi++) {
+        if (vis[vi].visibilityState === 'visible' || vis[vi].focused) {
+          try { vis[vi].postMessage({ __glIncomingTalk: data }); } catch (e3) {}
+          return;
+        }
+      }
+    }
     var opts = {
       body: data.body || '',
       icon: '/icons/icon-192.png',

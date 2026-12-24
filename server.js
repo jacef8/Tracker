@@ -3,6 +3,7 @@ const path    = require('path');
 const zlib    = require('zlib');
 const fs      = require('fs');
 const webpush = require('web-push');
+const talkAlert = require('./talk-alert');
 const app     = express();
 const PORT    = process.env.PORT || 3000;
 const CURRENT_VERSION = '1.8';
@@ -576,6 +577,104 @@ app.post('/push/register', rateLimit(20, 60000), requireUser, async function (re
     res.json({ ok: true });
   } catch (e) { res.json({ ok: false, reason: e.message }); }
 });
+
+// 1122: durable "had GroundLink open" stamp. Presence is deleted on disconnect and
+// fgTs lives on a room row, so neither survives as a single place the Talk alert
+// can ask "did this person use the app in the last 45 minutes?". The page posts
+// here while it is visible and once more when it goes to the background.
+app.post('/app-open', rateLimit(40, 60000), function (req, res, next) {
+  // Local / no-service-account hosts cannot verify tokens. Answer quietly so a
+  // cold open does not paint a 401 in the console; production still requires auth.
+  if (!fcmAdmin) return res.json({ ok: false, reason: 'auth-unavailable' });
+  return requireUser(req, res, next);
+}, async function (req, res) {
+  if (!adminDb) return res.json({ ok: false, reason: 'no-db' });
+  const b = req.body || {};
+  const uid = String(b.uid || '');
+  if (!/^[A-Za-z0-9_-]{6,64}$/.test(uid)) return res.status(400).json({ ok: false, reason: 'bad-uid' });
+  try {
+    if (uid !== req.authUid) {
+      const own = await _dbGet('gl/_devOwner/' + uid + '/acct');
+      const mapped = await _dbGet('gl/_authMap/' + req.authUid + '/glUid');
+      if (own !== req.authUid && mapped !== uid) return res.status(403).json({ ok: false, reason: 'not-your-device' });
+    }
+    const fg = b.fg === false || b.fg === 0 || b.fg === '0' ? 0 : 1;
+    const rec = {
+      ts: Date.now(),
+      fg: fg,
+      name: String(b.name || '').slice(0, 60),
+      voice: String(b.voice || '').slice(0, 200),
+      room: String(b.room || '').slice(0, 64),
+      authUid: req.authUid
+    };
+    await adminDb.ref('gl/_appOpen/' + uid).set(rec);
+    res.json({ ok: true });
+  } catch (e) { res.json({ ok: false, reason: e.message }); }
+});
+
+const _talkCool = new Map();
+async function _talkOpenState(uid, room) {
+  const stamps = { appOpenTs: 0, presenceTs: 0, fgTs: 0, pushTs: 0, sessionTs: 0, fg: 0, voice: '' };
+  const ids = [uid];
+  try {
+    const own = await _cachedGet('gl/_devOwner', 60000) || {};
+    if (!own[uid]) {
+      Object.keys(own).forEach(function (d) { if (own[d] && own[d].acct === uid) ids.push(d); });
+    }
+  } catch (e) {}
+  for (const id of ids) {
+    try {
+      const ao = await _dbGet('gl/_appOpen/' + id);
+      if (ao && ao.ts) {
+        if (ao.ts >= stamps.appOpenTs) {
+          stamps.appOpenTs = ao.ts;
+          stamps.fg = ao.fg ? 1 : 0;
+          stamps.voice = ao.voice || stamps.voice;
+        }
+      }
+    } catch (e) {}
+    try {
+      const pr = await _dbGet('gl/_presence/' + id);
+      if (pr && pr.ts && pr.ts > stamps.presenceTs) stamps.presenceTs = pr.ts;
+    } catch (e) {}
+    try {
+      const pt = await _dbGet('gl/_pushTokens/' + id);
+      if (pt && pt.ts && pt.ts > stamps.pushTs) stamps.pushTs = pt.ts;
+    } catch (e) {}
+    if (room) {
+      try {
+        const u = await _dbGet('gl/' + room + '/users/' + id);
+        if (u && u.fgTs && u.fgTs > stamps.fgTs) stamps.fgTs = u.fgTs;
+      } catch (e) {}
+      try {
+        const sub = await _dbGet('gl/' + room + '/pushSubs/' + id);
+        if (sub && sub.ts && sub.ts > stamps.pushTs) stamps.pushTs = sub.ts;
+      } catch (e) {}
+    }
+    try {
+      const acct = (await _dbGet('gl/_devOwner/' + id + '/acct')) || id;
+      const sess = await _dbGet('gl/_users/' + acct + '/sessions/' + id);
+      if (sess && sess.ts && sess.ts > stamps.sessionTs) {
+        stamps.sessionTs = sess.ts;
+        if (sess.voice) stamps.voice = sess.voice;
+      }
+    } catch (e) {}
+  }
+  return stamps;
+}
+async function _talkAlertDecision(uid, callerIds, group, voiceRoom, kind) {
+  if (!talkAlert.isAutoTalkKind(kind)) return { action: 'push', reason: 'explicit' };
+  const stamps = await _talkOpenState(uid, group);
+  return talkAlert.decideTalkAlert({
+    uid: uid,
+    caller: (callerIds && callerIds[0]) || '',
+    callerIds: callerIds,
+    stamps: stamps,
+    voiceRoom: voiceRoom,
+    group: group,
+    cooldownStore: _talkCool
+  });
+}
 
 // Silent wake ("bump"): a content-available push that relaunches the target's app just long
 // enough to report one fresh fix — the Life360 "member updates right when you look at them"
@@ -1789,13 +1888,27 @@ app.post('/pushTo', rateLimit(30, 60000), requireUser, async function(req, res) 
   if (group && !(await roomAccess(group, req.authUid))) group = '';
   const extra = _voiceExtra(b);
   const ts = String(Date.now());
+  const talkCopy = (type === 'voice' && talkAlert.isAutoTalkKind(extra.kind))
+    ? talkAlert.talkAlertCopy(extra.fromName || b.fromName || '')
+    : null;
+  const outTitle = talkCopy ? talkCopy.title : title;
+  const outBody = talkCopy ? talkCopy.body : body;
 
   let sent = false;
   const seen = new Set();
   const decisions = [];
+  const callerIds = [String(req.authUid || ''), String(b.senderId || '')].filter(Boolean);
   for (const uid of uids) {
     if (seen.has(uid)) continue;
     seen.add(uid);
+    if (talkAlert.isSelfTarget(uid, callerIds)) { decisions.push(uid.slice(0, 10) + ':self'); continue; }
+    if (type === 'voice' && talkAlert.isAutoTalkKind(extra.kind)) {
+      let gate = { action: 'push', reason: 'explicit' };
+      try { gate = await _talkAlertDecision(uid, callerIds, group, extra.voiceRoom, extra.kind); } catch (e) {}
+      if (gate.action === 'skip') { decisions.push(uid.slice(0, 10) + ':' + gate.reason); continue; }
+      // Foreground: the open page shows the in-app banner from the Firebase ping.
+      if (gate.action === 'banner') { decisions.push(uid.slice(0, 10) + ':foreground-banner'); continue; }
+    }
     let recs = [];
     try { recs = await findAllSubsForUid(uid); } catch (e) {}
     if (!recs.length) { decisions.push(uid.slice(0, 10) + ':no-address'); continue; }
@@ -1811,7 +1924,7 @@ app.post('/pushTo', rateLimit(30, 60000), requireUser, async function(req, res) 
           const data = Object.assign({ type: type, url: '/', group: group, ts: ts, fromUid: String(req.authUid || '') }, extra);
           await fcmAdmin.messaging().send({
             token: rec.fcm,
-            notification: { title: title, body: body },
+            notification: { title: outTitle, body: outBody },
             data: data,
             android: { priority: 'high', ttl: 120000, notification: { sound: 'default', channelId: 'groundlink', tag: type + '-' + (extra.kind || 'x') + '-' + String(req.authUid || '').slice(0, 12) } },
             apns: { headers: { 'apns-priority': '10' }, payload: { aps: { sound: 'default' } } }
@@ -1826,7 +1939,7 @@ app.post('/pushTo', rateLimit(30, 60000), requireUser, async function(req, res) 
       }
       if (pushReady && rec.sub) {
         try {
-          await webpush.sendNotification(JSON.parse(rec.sub), JSON.stringify(Object.assign({ title: title, body: body, url: '/', type: type, group: group, ts: ts }, extra)), { TTL: 3600, urgency: 'high' });
+          await webpush.sendNotification(JSON.parse(rec.sub), JSON.stringify(Object.assign({ title: outTitle, body: outBody, url: '/', type: type, group: group, ts: ts }, extra)), { TTL: 3600, urgency: 'high' });
           sent = true;
           decisions.push(uid.slice(0, 10) + ':SENT-web');
         } catch (err) {
@@ -1837,7 +1950,7 @@ app.post('/pushTo', rateLimit(30, 60000), requireUser, async function(req, res) 
   }
   // Talk only: one rolling record per call so "did my call reach them?" has an answer.
   if (type === 'voice') {
-    try { await _dbSet('gl/_debug/voicePushes/' + (Date.now() % 10), { ts: Date.now(), kind: extra.kind || '', group: group, title: title.slice(0, 60), decisions: decisions.join(' ') }); } catch (e) {}
+    try { await _dbSet('gl/_debug/voicePushes/' + (Date.now() % 10), { ts: Date.now(), kind: extra.kind || '', group: group, title: outTitle.slice(0, 60), decisions: decisions.join(' ') }); } catch (e) {}
   }
   res.json({ ok: sent, reason: sent ? undefined : 'no-subscription' });
 });
@@ -1934,9 +2047,14 @@ async function _pushHandler(req, res) {
   // uid for certain.
   const _vx = _voiceExtra(b);
   const _skip = new Set(Array.isArray(b.skipUids) ? b.skipUids.slice(0, 50).map(function (u) { return String(u || ''); }) : []);
+  const _talkCopy = (String(b.type || '') === 'voice' && talkAlert.isAutoTalkKind(_vx.kind))
+    ? talkAlert.talkAlertCopy(_vx.fromName || '')
+    : null;
+  const _pushTitle = _talkCopy ? _talkCopy.title : (b.title || 'GroundLink');
+  const _pushBody = _talkCopy ? _talkCopy.body : (b.body || '');
   const payload = JSON.stringify(Object.assign({
-    title: b.title || 'GroundLink',
-    body:  b.body  || '',
+    title: _pushTitle,
+    body:  _pushBody,
     type:  b.type  || 'info',
     group: group,
     url:   b.url   || '/',
@@ -1981,8 +2099,14 @@ async function _pushHandler(req, res) {
     }
     await Promise.all(Object.entries(targets).map(async function(entry) {
       const uid = entry[0], rec = entry[1].rec, from = entry[1].from;
-      if (uid === senderId || !rec) { decisions.push(uid.slice(0, 10) + ':self-or-empty'); return; }
+      if (uid === senderId || uid === req.authUid || !rec) { decisions.push(uid.slice(0, 10) + ':self-or-empty'); return; }
       if (_skip.has(uid)) { decisions.push(uid.slice(0, 10) + ':already-listening'); return; }
+      if (String(b.type || '') === 'voice' && talkAlert.isAutoTalkKind(_vx.kind)) {
+        let gate = { action: 'push', reason: 'explicit' };
+        try { gate = await _talkAlertDecision(uid, [senderId, req.authUid].filter(Boolean), group, _vx.voiceRoom, _vx.kind); } catch (e) {}
+        if (gate.action === 'skip') { decisions.push(uid.slice(0, 10) + ':' + gate.reason); return; }
+        if (gate.action === 'banner') { decisions.push(uid.slice(0, 10) + ':foreground-banner'); return; }
+      }
       // Also skip THIS physical device even under a different/old uid: a stale subscription
       // carrying the sender's own FCM token or push endpoint must never notify the sender.
       if (senderFcm && rec.fcm && rec.fcm === senderFcm) { decisions.push(uid.slice(0, 10) + ':same-fcm'); return; }
@@ -2004,7 +2128,7 @@ async function _pushHandler(req, res) {
         try { subscription = JSON.parse(rec.sub); } catch (e) {}
         if (subscription) {
           try {
-            await webpush.sendNotification(subscription, payload, { TTL: 3600, urgency: b.type === 'sos' ? 'high' : 'normal' });
+            await webpush.sendNotification(subscription, payload, { TTL: 3600, urgency: (b.type === 'sos' || b.type === 'voice') ? 'high' : 'normal' });
             sent++;
             decisions.push(uid.slice(0, 10) + ':SENT-web');
           } catch (err) {
@@ -2047,7 +2171,7 @@ async function _pushHandler(req, res) {
         try {
           await fcmAdmin.messaging().send({
             token: rec.fcm,
-            notification: { title: b.title || 'GroundLink', body: b.body || '' },
+            notification: { title: _pushTitle, body: _pushBody },
             data: Object.assign({ type: String(b.type || 'info'), group: String(group), url: String(b.url || '/'), fromUid: String(senderId || ''), ts: String(Date.now()) }, _vx),
             android: { priority: 'high', notification: { sound: 'default', channelId: 'groundlink', tag: (b.type || 'gl') + '-' + group } },
             apns: { headers: { 'apns-priority': '10' }, payload: { aps: { sound: 'default' } } }

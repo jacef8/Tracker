@@ -157,7 +157,7 @@ window._timedOnValue = function (orig) {
 <!-- Mapbox -->
 <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet" />
 <script src="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js"></script>
-<script src="/js/gl-honesty.js?v=1121"></script>
+<script src="/js/gl-honesty.js?v=1122"></script>
 
 <!-- Firebase -->
 <script type="module">
@@ -381,7 +381,7 @@ window._timedOnValue = function (orig) {
   } catch (e) { console.warn('auth init', e); }
 </script>
 
-<link rel="stylesheet" href="/css/app.css?v=1121" />
+<link rel="stylesheet" href="/css/app.css?v=1122" />
 </head>
 <body>
 <script>/* 1116: one map-first shell. Set before first paint so the old toolbar never flashes. */try{document.body.classList.add('simple-ui','gl-shell')}catch(e){}
@@ -2356,9 +2356,9 @@ try{var _ua=navigator.userAgent||'';if(/iPhone|iPod|iPad/i.test(_ua)||(/Macintos
 <!-- floating "you missed transmissions" pill (visible on the map even with no voice bar) -->
 <button id="vlog-pill" onclick="window._openVoiceLog && window._openVoiceLog()" style="display:none;position:fixed;top:calc(var(--topbar-h,116px) + var(--safe-top,0px) + 8px);left:50%;transform:translateX(-50%);z-index:3500;padding:8px 15px;background:#ff5252;color:#fff;border:none;border-radius:20px;font-size:13px;font-weight:800;box-shadow:0 3px 14px rgba(0,0,0,.5);cursor:pointer;align-items:center;gap:6px"><svg class="licon licon-sm"><use href="#ic-mic"/></svg><span><span id="vlog-pill-n">0</span> missed transmission(s)</span><svg class="licon licon-sm"><use href="#ic-play"/></svg></button>
 <!-- Incoming voice prompt — needed on iOS, where audio won't start without a tap (gesture) -->
-<div id="voice-incoming" onclick="window._acceptIncomingVoice && window._acceptIncomingVoice()" style="display:none;position:fixed;left:12px;right:12px;top:calc(12px + env(safe-area-inset-top,0px));z-index:4300;background:var(--accent);border-radius:16px;box-shadow:0 8px 36px rgba(0,0,0,.6),0 0 0 3px color-mix(in srgb, var(--tint) 40%, transparent);padding:16px;cursor:pointer;align-items:center;gap:13px;animation:gvPulse 1.4s ease-in-out infinite">
+<div id="voice-incoming" onclick="window._acceptIncomingVoice && window._acceptIncomingVoice()" style="display:none;position:fixed;left:12px;right:12px;top:calc(12px + env(safe-area-inset-top,0px));z-index:9500;background:var(--accent);border-radius:16px;box-shadow:0 8px 36px rgba(0,0,0,.6),0 0 0 3px color-mix(in srgb, var(--tint) 40%, transparent);padding:16px;cursor:pointer;align-items:center;gap:13px;animation:gvPulse 1.4s ease-in-out infinite">
   <div style="line-height:1;animation:gvPulse 1.4s ease-in-out infinite;display:flex"><svg class="licon" style="width:30px;height:30px;color:#1a1200"><use href="#ic-mic"/></svg></div>
-  <div style="flex:1;min-width:0"><div id="vinc-name" style="font-size:15px;font-weight:800;color:#1a1200;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Someone wants to talk</div><div style="font-size:12px;color:#5a4400;font-weight:700">Tap to join &amp; hear them live</div></div>
+  <div style="flex:1;min-width:0"><div id="vinc-name" style="font-size:15px;font-weight:800;color:#1a1200;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Someone is trying to talk to you</div><div id="vinc-sub" style="font-size:12px;color:#5a4400;font-weight:700">Tap to listen/talk</div></div>
   <button onclick="event.stopPropagation();window._dismissIncomingVoice&&window._dismissIncomingVoice()" style="background:rgba(0,0,0,.18);border:none;border-radius:9px;color:#1a1200;font-weight:800;font-size:13px;padding:9px 12px;cursor:pointer;flex-shrink:0">Ignore</button>
 </div>
 
@@ -2957,7 +2957,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1121;
+var APP_BUILD = 1122;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -11373,6 +11373,16 @@ function _onForegroundNotif(n) {
     if (!n.title && !n.body) return;
     if (type === 'bump' || type === 'wake' || type === 'locreq') return;
     if (type && !_notifPref(type)) return;
+    // 1122: a Talk alert that arrives while GroundLink is on screen is the in-app banner,
+    // not a toast. Skip it when we are already in that talk room.
+    if (type === 'voice' && (data.kind === 'call' || data.kind === 'channel' || data.voiceRoom)) {
+      try {
+        var cur = window._voiceModSync && window._voiceModSync.currentRoom && window._voiceModSync.currentRoom();
+        if (data.voiceRoom && cur === data.voiceRoom) return;
+      } catch (e) {}
+      try { window._showIncomingVoice(data.voiceRoom || '', data.fromName || n.title || 'Someone', data.kind === 'channel'); } catch (e) {}
+      return;
+    }
     if (type === 'pin' && data.group && typeof groupName !== 'undefined' && data.group === groupName) {
       try { window._showNotifPin(window._pinFromNotifUrl(data.url)); } catch (e) {}   // 1021
     }
@@ -11382,13 +11392,23 @@ function _onForegroundNotif(n) {
   } catch (e) {}
 }
 // Web (PWA): the service worker forwards a clicked notification here.
-try { if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (ev) { if (ev && ev.data && ev.data.__glNotif) window._handleNotifOpen(ev.data.__glNotif); }); } catch (e) {}
+try { if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (ev) {
+  if (ev && ev.data && ev.data.__glNotif) window._handleNotifOpen(ev.data.__glNotif);
+  if (ev && ev.data && ev.data.__glIncomingTalk) {
+    var d = ev.data.__glIncomingTalk || {};
+    try {
+      var cur = window._voiceModSync && window._voiceModSync.currentRoom && window._voiceModSync.currentRoom();
+      if (d.voiceRoom && cur === d.voiceRoom) return;
+    } catch (e) {}
+    try { window._showIncomingVoice(d.voiceRoom || '', d.fromName || 'Someone', d.kind === 'channel'); } catch (e) {}
+  }
+}); } catch (e) {}
 // Voice key-up → notify the room so members with the app backgrounded know someone's
 // talking (they can't hear live audio when the app is closed). Debounced per device so a
 // burst of transmissions sends at most one ping every 25s. Called from voice.js.
 window._onVoiceTx = function () {
   var now = Date.now();
-  if (now - (window._lastVoiceTxPush || 0) < 25000) return;
+  if (now - (window._lastVoiceTxPush || 0) < 45000) return;
   window._lastVoiceTxPush = now;
   // In the always-live group channel, connected members already hear live (no banner needed), but
   // LOCKED / closed iPhones can't — so instead of an FCM banner, wake them via VoIP/CallKit: the
@@ -11410,8 +11430,8 @@ window._onVoiceTx = function () {
         // app heard nothing at all when someone talked on the channel. Send an ordinary
         // notification to everyone in the crew who is NOT already listening.
         if (_rm) {
-          pushNotify('voice', '📻 ' + (userName || 'Someone') + ' is talking on ' + (groupName ? _prettyGroup(groupName) : 'the channel'),
-                     'Tap to listen', { toFavs: true, talk: { kind: 'channel', voiceRoom: _rm, fromName: userName || '', skipUids: _talkConnectedIds() } });
+          pushNotify('voice', (userName || 'Someone') + ' is trying to talk to you',
+                     'Tap to listen/talk', { toFavs: true, talk: { kind: 'channel', voiceRoom: _rm, fromName: userName || '', skipUids: _talkConnectedIds() } });
         }
       } catch (e) {}
       return;
@@ -11424,7 +11444,7 @@ window._onVoiceTx = function () {
     var _tp = window._talkPending;
     if (_tp && _talkStillCalling() && !_tp.missedSent) {
       var _un = _talkUnanswered();
-      if (_un.length) _pushToUid(_un, '📞 ' + (userName || 'Someone') + ' is talking to you on Talk', 'Tap to answer', 'voice',
+      if (_un.length) _pushToUid(_un, (userName || 'Someone') + ' is trying to talk to you', 'Tap to listen/talk', 'voice',
                                   { kind: 'call', group: _tp.roomKey, voiceRoom: _tp.room, fromName: userName || '' });
     }
   } catch (e) {}
@@ -12136,9 +12156,31 @@ var SHARING_FRESH_MS = 15 * 60 * 1000;
 // — writing fgTs anywhere else conjures a record out of nothing.
 window._fgRooms = window._fgRooms || {};
 function _fgMark(k) { try { if (k) window._fgRooms[k] = 1; } catch (e) {} }
+window._stampAppOpen = function (fg) {
+  try {
+    var uid = (typeof userId !== 'undefined' && userId) || (function () { try { return localStorage.getItem('gl_uid') || ''; } catch (e) { return ''; } })();
+    if (!uid || typeof window._glFetch !== 'function') return;
+    // The stamp endpoint requires a signed-in session. Posting before auth finishes
+    // produced a 401 on every cold open.
+    try {
+      var u = window._fb && window._fb.auth && window._fb.auth.currentUser;
+      if (!u) return;
+    } catch (e) { return; }
+    var nm = (typeof userName !== 'undefined' && userName) || (function () { try { return localStorage.getItem('gl_name') || ''; } catch (e) { return ''; } })();
+    window._glFetch('/app-open', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        uid: uid, fg: fg ? 1 : 0, name: nm,
+        voice: window._imVoiceRoom || '',
+        room: (typeof groupName !== 'undefined' && groupName) || ''
+      })
+    }).catch(function () {});
+  } catch (e) {}
+};
 window._fgBeat = function () {
   try {
     if (document.visibilityState !== 'visible') return;   // the entire point — hidden doesn't count
+    try { window._stampAppOpen(true); } catch (e) {}
     var fb = window._fb; if (!fb || !fb.db || !userId) return;
     // ONLY rooms this device has actually written a fix into. Stamping every Crew you belong
     // to created a record containing nothing but fgTs wherever the device had no presence —
@@ -12174,7 +12216,7 @@ try {
   // Stamp immediately on foreground so someone who just opened the app is instantly reachable
   // rather than waiting up to a full interval.
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible') { try { window._stampAppOpen(false); } catch (e) {} return; }
     window._fgBeat();
     // Back in the app: ask whoever you are looking at for a fresh fix.
     try {
@@ -12952,7 +12994,7 @@ window._talkToPerson = async function (roomKey, uid, name) {
     window._gvPingedUid = uid;
   } catch (e) {}
   try {
-    _pushToUid(uid, '📞 ' + (userName || 'Someone') + ' is calling you on Talk', 'Tap to answer', 'voice',
+    _pushToUid(uid, (userName || 'Someone') + ' is trying to talk to you', 'Tap to listen/talk', 'voice',
                { kind: 'call', group: roomKey, voiceRoom: roomId, fromName: userName || '' });
     window._talkStartWatch([uid], name, roomKey, roomId);
   } catch (e) {}
@@ -12977,7 +13019,7 @@ window._talkToCrew = async function (roomKey, label) {
   } catch (e) {}
   // Same reasoning as _openVoiceToGroup: the Firebase ping only reaches apps that are open
   // and in that room, so notify the Crew as well.
-  try { if (typeof pushNotify === 'function') pushNotify('voice', '📻 ' + (userName || 'Someone') + ' opened the ' + (label || 'crew') + ' channel', 'Tap to listen', { toFavs: true, talk: { kind: 'channel', voiceRoom: roomId, fromName: userName || '' } }, roomKey); } catch (e) {}
+  try { if (typeof pushNotify === 'function') pushNotify('voice', (userName || 'Someone') + ' is trying to talk to you', 'Tap to listen/talk', { toFavs: true, talk: { kind: 'channel', voiceRoom: roomId, fromName: userName || '' } }, roomKey); } catch (e) {}
   try {
     var mod = await window._voiceMod();
     mod.openVoice({ room: roomId, identity: userId, name: userName || 'Member',
@@ -14524,6 +14566,8 @@ window._applyUpdate = function () {
 // Keep this list honest: user-visible changes only. Bug fixes belong here when someone noticed
 // the bug; internals never do. Newest first, and prune entries older than a few weeks.
 var CHANGELOG = [
+  { b: 1122, t: 'Know when someone is trying to talk',
+    d: 'If you had GroundLink open in the last 45 minutes, you get a heads-up when someone starts Talk with you. With the app on screen, a banner says who it is — tap to listen or talk back. If the phone is locked or the app is in the background, a notification does the same and opens the talk room.' },
   { b: 1114, t: 'Place names on the map',
     d: 'Hospitals, schools, gas stations, food and stores now show by name, on both satellite maps too. Tap one to save it as a pin. Turn them on or off from the layers button.' },
   { b: 722, t: 'Add people from the People list',
@@ -36036,7 +36080,7 @@ async function _openVoiceToSelected(uids, names) {
   var label = names.length <= 2 ? names.join(' & ') : (names.length + ' people');
   // 1029: this path wrote the Firebase ping and nothing else, so a closed app never knew.
   try {
-    _pushToUid(uids, '📞 ' + (userName || 'Someone') + ' is calling you on Talk', 'Tap to answer', 'voice',
+    _pushToUid(uids, (userName || 'Someone') + ' is trying to talk to you', 'Tap to listen/talk', 'voice',
                { kind: 'call', group: groupName, voiceRoom: roomId, fromName: userName || '' });
     window._talkStartWatch(uids, label, groupName, roomId);
   } catch (e) {}
@@ -36066,7 +36110,7 @@ function _pushToUid(uid, title, body, type, talk) {
     // 1029: Talk notifications carry the crew and the voice room, so a tap can answer.
     return window._glFetch('/pushTo', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(Object.assign({ uids: ids.slice(0, 8), title: title, body: body, type: type || 'info' }, talk || {}))
+      body: JSON.stringify(Object.assign({ uids: ids.slice(0, 8), title: title, body: body, type: type || 'info', senderId: (typeof userId !== 'undefined' ? userId : '') }, talk || {}))
     }).then(function (r) { return r.json(); }).catch(function () { return null; });
   } catch (e) {}
   return Promise.resolve(null);
@@ -36103,7 +36147,7 @@ window._openVoiceTo = async function (uid, name) {
   // from someone ignoring you: the bar just says "waiting for others…" forever. Send a real
   // notification too, targeted at that ONE person (not the group), so they can tap in.
   try {
-    _pushToUid(uid, '📞 ' + (userName || 'Someone') + ' is calling you on Talk', 'Tap to answer', 'voice',
+    _pushToUid(uid, (userName || 'Someone') + ' is trying to talk to you', 'Tap to listen/talk', 'voice',
                { kind: 'call', group: groupName, voiceRoom: roomId, fromName: userName || '' });
     window._talkStartWatch([uid], name, groupName, roomId);
   } catch (e) {}
@@ -36142,8 +36186,8 @@ window._openVoiceToGroup = async function () {
   // "Someone talking" in Settings stays muted.
   try {
     if (typeof pushNotify === 'function') {
-      pushNotify('voice', '📻 ' + (userName || 'Someone') + ' opened the ' + (_prettyGroup(groupName) || 'crew') + ' channel',
-                 'Tap to listen', { toFavs: true, talk: { kind: 'channel', voiceRoom: roomId, fromName: userName || '' } }, groupName);
+      pushNotify('voice', (userName || 'Someone') + ' is trying to talk to you',
+                 'Tap to listen/talk', { toFavs: true, talk: { kind: 'channel', voiceRoom: roomId, fromName: userName || '' } }, groupName);
     }
   } catch (e) {}
   if (window._evt) window._evt('🎙 started GROUP voice');
@@ -36746,11 +36790,30 @@ try {
   })();
 } catch (e) {}
 
+window._incomingTalkCopy = function (fromName) {
+  var name = String(fromName || 'Someone').replace(/\s+\(channel\)$/i, '').replace(/\s+\(group\)$/i, '').trim() || 'Someone';
+  return { title: name + ' is trying to talk to you', action: 'Tap to listen/talk', banner: name + ' is trying to talk to you — Tap to listen/talk' };
+};
 window._showIncomingVoice = function (room, fromName, isChannel) {
   window._pendingVoiceJoin = { room: room, fromName: fromName, isChannel: !!isChannel };
   var el = document.getElementById('voice-incoming'); if (!el) return;
-  var nm = document.getElementById('vinc-name'); if (nm) nm.textContent = isChannel ? '📻 Tap to open your channel' : ((fromName || 'Someone') + ' wants to talk');
+  var copy = window._incomingTalkCopy(fromName);
+  var nm = document.getElementById('vinc-name'); if (nm) nm.textContent = copy.title;
+  var sub = document.getElementById('vinc-sub'); if (sub) sub.textContent = copy.action;
   el.style.display = 'flex';
+  try { if (navigator.vibrate) navigator.vibrate([70, 40, 70]); } catch (e) {}
+  try {
+    var Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) {
+      var ctx = window._talkAlertCtx || (window._talkAlertCtx = new Ctx());
+      if (ctx.state === 'suspended' && ctx.resume) ctx.resume().catch(function () {});
+      var o = ctx.createOscillator(); var g = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = 880;
+      g.gain.value = 0.04;
+      o.connect(g); g.connect(ctx.destination);
+      o.start(); o.stop(ctx.currentTime + 0.12);
+    }
+  } catch (e) {}
   try { clearTimeout(window._vincTimer); } catch (e) {}
   window._vincTimer = setTimeout(function () { window._dismissIncomingVoice(); }, 45000);   // ping goes stale
 };
@@ -36854,7 +36917,9 @@ window._listenVoiceInvites = function (roomKeyOpt) {
       if (!cfg.livekitUrl || !cfg.tokenEndpoint) return;
       // iOS: show the tap-to-join prompt IMMEDIATELY — do NOT wait on the voice module first
       // (its CDN import can be slow/blocked on iPhones, which is why nothing was appearing).
-      if (_isIOSVoice()) { window._showIncomingVoice(inv.room, inv.fromName); return; }
+      // 1122: with GroundLink on screen, show a tappable banner instead of silently joining.
+      // Hidden / backgrounded pages keep the previous auto-join so a pocketed Android can still hear.
+      if (_isIOSVoice() || document.visibilityState === 'visible') { window._showIncomingVoice(inv.room, inv.fromName); return; }
       try {
         var mod = await window._voiceMod();
         if (mod.currentRoom && mod.currentRoom() === inv.room) return; // already in it
@@ -36890,7 +36955,7 @@ window._listenVoiceInvites = function (roomKeyOpt) {
       if (window._evt) window._evt('🎙 incoming GROUP voice from ' + (inv.fromName || 'member') + (_isIOSVoice() ? ' — iOS tap-to-join shown' : ''));
       var cfg = window.VOICE_CONFIG || {};
       if (!cfg.livekitUrl || !cfg.tokenEndpoint) return;
-      if (_isIOSVoice()) { window._showIncomingVoice(inv.room, (inv.fromName || 'Someone') + ' (group)'); return; }  // iOS: prompt before loading anything
+      if (_isIOSVoice() || document.visibilityState === 'visible') { window._showIncomingVoice(inv.room, inv.fromName || 'Someone', true); return; }
       try {
         var mod = await window._voiceMod();
         if (mod.currentRoom && mod.currentRoom() === inv.room) return; // already in (incl. the starter)
