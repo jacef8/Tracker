@@ -141,6 +141,12 @@ if (mode === 'submitversion') {
   // Per-version release notes. Falls back to a generic line for a version with none written,
   // rather than re-sending an older version's list as though it were new.
   const NOTES = {
+    '1.0.25': [
+      '- Smoother, more reliable map and location on iPhone: the map no longer flickers or jitters, a parked phone shows 0 mph, and GroundLink warns you if location drops to While Using',
+      '- The map comes first, with a crew drawer you can drag, and pins that have been inactive for 72 hours hide on their own',
+      '- Faster loading and better battery life',
+      '- More reliable walkie-talkie audio and reconnects, and an alert when someone tries to talk to you',
+    ],
     '1.0.24': [
       '- Your trail line now records your whole drive while GroundLink is in the background, not just the parts without signal',
     ],
