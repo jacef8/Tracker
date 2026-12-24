@@ -293,6 +293,69 @@ app.post('/wake-device', rateLimit(20, 60000), requireUser, async function(req, 
   }
 });
 
+// ─── Watch bridge (no Firebase Auth on Wear OS) ─────────────────────────────
+// The watch writes GPS to gl/_devices/<id>/live without signing in. Live rules
+// correctly refuse unauthenticated writes of fcmToken / share-code and reads of
+// sched / ownerName. These endpoints use the Admin SDK so a current watch can
+// register for wake, publish its link code, and read its voice hours without
+// reopening those paths to the whole internet. The watch firmware still talks
+// to Firebase directly today; until that APK is updated, the matching rule
+// carve-outs in database.rules.json are what restore claim + wake.
+function _watchIdOk(id) { return /^[A-Za-z0-9_-]{6,64}$/.test(String(id || '')); }
+function _shareCodeOk(code) { return /^[A-Z0-9]{6}$/.test(String(code || '')); }
+function _fcmTokOk(tok) {
+  const t = String(tok || '');
+  return t.length >= 20 && t.length <= 4096;
+}
+
+app.post('/watch/hello', rateLimit(30, 60000), async function (req, res) {
+  if (!adminDb) return res.status(503).json({ ok: false, reason: 'database-unavailable' });
+  const b = req.body || {};
+  const device = String(b.device || '');
+  if (!_watchIdOk(device)) return res.status(400).json({ ok: false, reason: 'bad-device' });
+  try {
+    const live = await _dbGet('gl/_devices/' + device + '/live');
+    const existingTok = await _dbGet('gl/_devices/' + device + '/fcmToken');
+    // First registration is allowed so a watch can publish its token before the
+    // first GPS fix. After that, require a live record so a guessed id cannot
+    // keep rewriting a stranger's wake token forever.
+    if (!live && existingTok && b.fcmToken && String(b.fcmToken) !== String(existingTok)) {
+      return res.status(403).json({ ok: false, reason: 'unknown-device' });
+    }
+    if (b.fcmToken) {
+      if (!_fcmTokOk(b.fcmToken)) return res.status(400).json({ ok: false, reason: 'bad-token' });
+      await _dbSet('gl/_devices/' + device + '/fcmToken', String(b.fcmToken));
+    }
+    if (b.shareCode) {
+      const code = String(b.shareCode).toUpperCase();
+      if (!_shareCodeOk(code)) return res.status(400).json({ ok: false, reason: 'bad-code' });
+      const mapped = await _dbGet('gl/_deviceShares/' + code);
+      if (mapped && mapped !== device) return res.status(409).json({ ok: false, reason: 'code-taken' });
+      await _dbSet('gl/_deviceShares/' + code, device);
+    }
+    const sched = await _dbGet('gl/_devices/' + device + '/sched');
+    const ownerName = await _dbGet('gl/_devices/' + device + '/ownerName');
+    res.json({ ok: true, sched: sched || null, ownerName: ownerName || null });
+  } catch (e) {
+    res.status(500).json({ ok: false, reason: e.message });
+  }
+});
+
+app.get('/watch/state', rateLimit(60, 60000), async function (req, res) {
+  if (!adminDb) return res.status(503).json({ ok: false, reason: 'database-unavailable' });
+  const device = String((req.query && req.query.device) || '');
+  if (!_watchIdOk(device)) return res.status(400).json({ ok: false, reason: 'bad-device' });
+  try {
+    const live = await _dbGet('gl/_devices/' + device + '/live');
+    if (!live) return res.status(404).json({ ok: false, reason: 'unknown-device' });
+    const sched = await _dbGet('gl/_devices/' + device + '/sched');
+    const ownerName = await _dbGet('gl/_devices/' + device + '/ownerName');
+    res.json({ ok: true, sched: sched || null, ownerName: ownerName || null });
+  } catch (e) {
+    res.status(500).json({ ok: false, reason: e.message });
+  }
+});
+
 // Find one uid's push identity (FCM token and/or web-push sub) by scanning every room's
 // pushSubs and favSubs. Subscriptions are per-room with no global index, so this walks the
 // room list — cheap at family scale, and both /bump and /nudge below need it.

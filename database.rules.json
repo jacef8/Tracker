@@ -11,9 +11,11 @@
       // people it was shared with; an UNCLAIMED device stays readable so the claim flow can
       // still find it. The "live" subtree keeps an open write because the watch firmware posts
       // without an account -- narrowing that needs a firmware change and is tracked separately.
-      // Everything carrying AUTHORITY is locked: owner (server.js trusts it for /wake-device),
-      // sched, fcmToken, shareCode. Before this an UNAUTHENTICATED PUT to owner was accepted,
-      // verified 2026-10-10, which handed over device-wake rights to anyone at all.
+      // owner stays locked (server.js trusts it for /wake-device). The watch still has no
+      // Firebase Auth, so fcmToken write, link-code publish, and sched/ownerName reads are
+      // opened just far enough for the current Wear OS firmware. Token and code writes are
+      // format-checked; owner / sharedWith / shareCode on the device record stay signed-in.
+      // Tracker also exposes /watch/hello and /watch/state for a later watch build.
       "_devices": {
         "$id": {
           ".read": "auth != null && (!data.child('owner').exists() || data.child('owner').val() === auth.uid || data.child('sharedWith').child(auth.uid).exists() || root.child('gl').child('_deviceOwners').child(auth.uid).child($id).exists())",
@@ -23,21 +25,37 @@
           "owner": {
             ".write": "auth != null && (!data.exists() || data.val() === auth.uid)"
           },
+          "ownerName": {
+            ".read": true
+          },
           "sched": {
+            ".read": true,
             ".write": "auth != null && data.parent().child('owner').val() === auth.uid"
           },
           "fcmToken": {
-            ".write": "auth != null && (!data.parent().child('owner').exists() || data.parent().child('owner').val() === auth.uid)"
+            ".write": "(auth != null && (!data.parent().child('owner').exists() || data.parent().child('owner').val() === auth.uid)) || (newData.isString() && newData.val().length >= 20 && newData.val().length <= 4096)",
+            ".validate": "!newData.exists() || (newData.isString() && newData.val().length >= 20 && newData.val().length <= 4096)"
           },
           "shareCode": {
             ".write": "auth != null && data.parent().child('owner').val() === auth.uid"
+          },
+          "wakeLog": {
+            "$slot": {
+              ".write": true
+            }
+          },
+          "voiceLog": {
+            "$slot": {
+              ".write": true
+            }
           },
           ".write": "auth != null && (!data.child('owner').exists() || data.child('owner').val() === auth.uid)"
         }
       },
       "_deviceShares": {
         "$code": {
-          ".write": "auth != null"
+          ".write": "(!data.exists() || newData.val() === data.val()) && newData.isString()",
+          ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{6,64}$/)"
         },
         ".read": "auth != null"
       },
