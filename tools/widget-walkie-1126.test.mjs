@@ -16,11 +16,11 @@ const check = (name, ok, detail) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}${detail ? '  ' + detail : ''}`);
 };
 
-check('build is 1128 in the page and version.json',
-  /var APP_BUILD = 1128;/.test(src) && JSON.parse(readFileSync('public/version.json', 'utf8')).build === 1128);
+check('build is 1129 in the page and version.json',
+  /var APP_BUILD = 1129;/.test(src) && JSON.parse(readFileSync('public/version.json', 'utf8')).build === 1129);
 
-check('Android version is 1.5.20 / 49',
-  /versionCode 49/.test(gradle) && /versionName "1.5.20"/.test(gradle));
+check('Android version is 1.5.21 / 50',
+  /versionCode 50/.test(gradle) && /versionName "1.5.21"/.test(gradle));
 
 check('widget provider, preview, and description are declared',
   /WalkieWidgetProvider/.test(manifest)

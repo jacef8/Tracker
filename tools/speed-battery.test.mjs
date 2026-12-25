@@ -13,14 +13,14 @@ const check = (name, ok, detail) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}${detail ? '  ' + detail : ''}`);
 };
 
-check('build is 1128 in the page and version.json',
-  /var APP_BUILD = 1128;/.test(src) && JSON.parse(readFileSync('public/version.json', 'utf8')).build === 1128);
+check('build is 1129 in the page and version.json',
+  /var APP_BUILD = 1129;/.test(src) && JSON.parse(readFileSync('public/version.json', 'utf8')).build === 1129);
 check('source CSS/JS still use the build query so a no-build open still caches',
-  /\/css\/app\.css\?v=1128/.test(src) && /\/js\/gl-honesty\.js\?v=1128/.test(src) && /\/js\/gl-gpx\.js\?v=1128/.test(src));
+  /\/css\/app\.css\?v=1129/.test(src) && /\/js\/gl-honesty\.js\?v=1129/.test(src) && /\/js\/gl-gpx\.js\?v=1129/.test(src));
 
 const stripped = stripIndexHtml(src);
 check('comment strip keeps APP_BUILD and the crew-sheet grab handle',
-  /var APP_BUILD = 1128;/.test(stripped) && /id="ss-grab"/.test(stripped));
+  /var APP_BUILD = 1129;/.test(stripped) && /id="ss-grab"/.test(stripped));
 check('comment strip removes the bulk of source comments',
   stripped.length < src.length * 0.8, `${src.length} -> ${stripped.length}`);
 check('URLs inside strings survive comment stripping',

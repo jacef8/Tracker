@@ -85,7 +85,10 @@ export function shouldWakeLiveKitAudio(opts) {
   const o = opts || {};
   if (o.transmitting || o.incomingSpeech) return true;
   if (o.timer) return false;
-  if (o.userGesture) return true;
+  if (o.hearTap) return true;
+  // An idle Android tap used to call startAudio() and duck the truck. iOS still
+  // needs the gesture unlock; Android Tap-to-hear passes hearTap instead.
+  if (o.userGesture) return !!o.ios;
   if (o.ios && o.resumePlayback) return true;
   return false;
 }
@@ -95,6 +98,19 @@ export function shouldHoldCarAudio(opts) {
 }
 export function shouldPauseIdleRemoteAudio(opts) {
   return !shouldHoldCarAudio(opts);
+}
+// A subscribed track is speech only while it is unmuted. LiveKit keeps idle PTT
+// tracks published; treating "subscribed" as talking left the 1.5s car-audio poll
+// running after Talk and dipped Android Auto every few seconds.
+export function shouldTreatRemoteTrackAsSpeech(opts) {
+  const o = opts || {};
+  return !!(o.subscribed && !o.muted);
+}
+export function shouldReleaseIdleMic(opts) {
+  return !(opts && opts.micOn);
+}
+export function shouldEnableRemotePlayback(opts) {
+  return shouldHoldCarAudio(opts);
 }
 
 // ── Module-level session state (the connection lives here, above the bar) ──
@@ -283,16 +299,84 @@ function _suspendIdleWebAudio() {
   // iOS keeps the context so a later transmission can start without another tap.
   try {
     if (_appleMobile()) return;
-    if (typeof window !== 'undefined' && window._gvAC && window._gvAC.state === 'running') window._gvAC.suspend();
+    if (typeof window === 'undefined') return;
+    if (window._gvAC && window._gvAC.state === 'running') window._gvAC.suspend();
+    if (window._glAudioCtx && window._glAudioCtx.state === 'running') window._glAudioCtx.suspend();
   } catch (e) {}
 }
+function _eachRemotePublication(fn) {
+  const rooms = [];
+  if (room) rooms.push(room);
+  try {
+    Object.keys(monRooms).forEach((id) => { if (monRooms[id] && monRooms[id].room) rooms.push(monRooms[id].room); });
+  } catch (e) {}
+  rooms.forEach((r) => {
+    try {
+      if (!r || !r.remoteParticipants) return;
+      r.remoteParticipants.forEach((p) => {
+        const pubs = (p && (p.audioTrackPublications || p.trackPublications)) || null;
+        if (!pubs || !pubs.forEach) return;
+        pubs.forEach((pub) => { try { fn(pub, p, r); } catch (e) {} });
+      });
+    } catch (e) {}
+  });
+}
+function _setRemotePlaybackEnabled(on) {
+  _eachRemotePublication((pub) => {
+    const mst = pub && pub.track && pub.track.mediaStreamTrack;
+    if (mst) mst.enabled = !!on;
+  });
+}
+function _roomHasUnmutedRemote(r, selfId) {
+  let found = false;
+  try {
+    if (!r || !r.remoteParticipants) return false;
+    r.remoteParticipants.forEach((p) => {
+      if (selfId && p && p.identity === selfId) return;
+      const pubs = (p && (p.audioTrackPublications || p.trackPublications)) || null;
+      if (!pubs || !pubs.forEach) return;
+      pubs.forEach((pub) => {
+        const kind = pub && pub.kind;
+        const audio = kind === Track.Kind.Audio || kind === 'audio';
+        if (audio && shouldTreatRemoteTrackAsSpeech({ muted: !!pub.isMuted, subscribed: !!(pub.track || pub.isSubscribed) })) found = true;
+      });
+    });
+  } catch (e) {}
+  return found;
+}
 function _syncIdleRemoteAudio() {
-  if (_speechActive()) {
+  const live = shouldEnableRemotePlayback({
+    micOn,
+    remoteTalking,
+    monitorTalking: _monitorTalking(),
+  });
+  _setRemotePlaybackEnabled(live);
+  if (live) {
     _playRemoteAudioElements();
     return;
   }
   _pauseRemoteAudioElements();
   _suspendIdleWebAudio();
+}
+async function _releaseIdleMic() {
+  if (!shouldReleaseIdleMic({ micOn }) || !room) return;
+  try { await room.localParticipant.setMicrophoneEnabled(false); } catch (e) {}
+  try {
+    const lp = room.localParticipant;
+    const pubs = lp && (lp.audioTrackPublications || lp.trackPublications);
+    if (!pubs || !pubs.forEach) return;
+    const dropping = [];
+    pubs.forEach((pub) => {
+      try {
+        const mst = pub && pub.track && pub.track.mediaStreamTrack;
+        if (mst && mst.readyState === 'live') mst.stop();
+        if (pub && pub.track) dropping.push(pub.track);
+      } catch (e) {}
+    });
+    for (let i = 0; i < dropping.length; i++) {
+      try { await lp.unpublishTrack(dropping[i]); } catch (e) {}
+    }
+  } catch (e) {}
 }
 function _wakeLiveKitAudio(opts) {
   const o = opts || {};
@@ -303,6 +387,7 @@ function _wakeLiveKitAudio(opts) {
     transmitting: !!o.transmitting || micOn,
     resumePlayback: !!o.resumePlayback,
     timer: !!o.timer,
+    hearTap: !!o.hearTap,
   })) return;
   try { if (room) room.startAudio(); } catch (e) {}
   try { Object.keys(monRooms).forEach((id) => { if (monRooms[id] && monRooms[id].room) monRooms[id].room.startAudio(); }); } catch (e) {}
@@ -412,7 +497,7 @@ export function unlockAudio() {
       }
     } catch (e) {}
   }
-  _wakeLiveKitAudio({ userGesture: true });
+  _wakeLiveKitAudio({ userGesture: true, hearTap: !_appleMobile() && _speechActive() });
 }
 
 // ── Public: open a voice session and connect right away ─────────────────────
@@ -575,7 +660,7 @@ async function connectOneMonitor(id, name) {
       if (!monHearOthers && participant && participant.identity !== id) return;
       const el = track.attach(); el.autoplay = true; el.setAttribute('playsinline', '');
       ensureAudioSink().appendChild(el);
-      const muted = !!(pub && pub.isMuted);
+      const muted = !shouldTreatRemoteTrackAsSpeech({ muted: !!(pub && pub.isMuted), subscribed: true });
       if (muted) { try { el.pause(); } catch (e) {} }
       else {
         const slot = monRooms[id];
@@ -591,6 +676,9 @@ async function connectOneMonitor(id, name) {
     r.on(RoomEvent.TrackMuted, (pub) => {
       if (!pub || pub.kind !== Track.Kind.Audio) return;
       try { (pub.track && pub.track.attachedElements || []).forEach((el) => { try { el.pause(); } catch (e) {} }); } catch (e) {}
+      const slot = monRooms[id];
+      if (slot) slot.talking = _roomHasUnmutedRemote(r, monIdentity);
+      _syncCarAudio();
     });
     r.on(RoomEvent.TrackUnmuted, (pub) => {
       if (!pub || pub.kind !== Track.Kind.Audio) return;
@@ -753,7 +841,7 @@ async function connectVoice() {
       ensureAudioSink().appendChild(el);
       // Idle PTT tracks stay subscribed but muted. Playing that silence holds Android
       // audio focus and ducks the truck. Wait until the track is actually unmuted.
-      if (pub && pub.isMuted) { try { el.pause(); } catch (e) {} return; }
+      if (!shouldTreatRemoteTrackAsSpeech({ muted: !!(pub && pub.isMuted), subscribed: true })) { try { el.pause(); } catch (e) {} return; }
       remoteTalking = true;
       // iOS: a freshly-attached WebRTC <audio> won't autoplay on its own — EACH transmission
       // creates a new track/element, which is why an already-connected iPhone went silent between
@@ -771,6 +859,8 @@ async function connectVoice() {
   room.on(RoomEvent.TrackMuted, (pub) => {
     if (!pub || pub.kind !== Track.Kind.Audio) return;
     try { (pub.track && pub.track.attachedElements || []).forEach((el) => { try { el.pause(); } catch (e) {} }); } catch (e) {}
+    remoteTalking = _roomHasUnmutedRemote(room, session && session.identity);
+    _syncCarAudio();
   });
   room.on(RoomEvent.TrackUnmuted, (pub, participant) => {
     if (!pub || pub.kind !== Track.Kind.Audio) return;
@@ -849,6 +939,7 @@ async function connectVoice() {
       userGesture: !!(session && !session.listen),
       incomingSpeech: remoteTalking,
       transmitting: micOn,
+      hearTap: false,
     })) {
       try { await room.startAudio(); } catch (e) {}
     }
@@ -901,6 +992,7 @@ async function setPtt(on) {
   else { _stopClipRecording(); }   // release → finalize the clip for replay
   try {
     await micPromise;
+    if (!on) { try { await _releaseIdleMic(); } catch (e) {} }
   } catch (e) {
     console.error('[voice] mic set failed', e);
     setTalker('Mic blocked. Allow it in settings.', '#f85149');
@@ -1019,7 +1111,7 @@ function hideAudioBlocked() {
   barEl.removeEventListener('click', _resumeAudio);
   updatePresence();
 }
-function _resumeAudio() { _wakeLiveKitAudio({ userGesture: true }); _playRemoteAudioElements(); }
+function _resumeAudio() { _wakeLiveKitAudio({ userGesture: true, hearTap: true }); _playRemoteAudioElements(); }
 
 // ───────────────────────────── docked bar UI ──────────────────────────────
 function ensureAudioSink() {

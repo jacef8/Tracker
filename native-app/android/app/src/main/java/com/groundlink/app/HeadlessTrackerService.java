@@ -350,6 +350,8 @@ public class HeadlessTrackerService extends Service {
                 // already had the old channel created under the old name.
                 NotificationChannel ch = new NotificationChannel(chanId, iconVisible ? "Background location (status icon)" : "Background location (silent)", importance);
                 ch.setShowBadge(false);
+                ch.setSound(null, null);
+                ch.enableVibration(false);
                 nm.createNotificationChannel(ch);
             }
         }
@@ -364,6 +366,8 @@ public class HeadlessTrackerService extends Service {
             .setContentText("Sharing your location in the background")
             .setSmallIcon(R.drawable.ic_stat_groundlink)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
             .setPriority(iconVisible ? NotificationCompat.PRIORITY_LOW : NotificationCompat.PRIORITY_MIN);
         if (pi != null) b.setContentIntent(pi);
         return b.build();
