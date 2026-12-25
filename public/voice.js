@@ -66,6 +66,36 @@ export function roomNeedsReconnect(roomState, sessionOpen) {
   const st = String(roomState || '');
   return !st || st === 'disconnected' || st === 'disconnecting';
 }
+export function isAppleMobileUA(ua, maxTouchPoints) {
+  const s = String(ua || '');
+  return /iphone|ipad|ipod/i.test(s) || (/Macintosh/.test(s) && (Number(maxTouchPoints) || 0) > 1);
+}
+// Silent WebAudio / AudioContext.resume is an iOS autoplay unlock. On Android it
+// requests audio focus and ducks whatever the truck is playing. Never do it on a timer.
+export function shouldPlaySilentUnlock(opts) {
+  const o = opts || {};
+  if (o.timer) return false;
+  if (!o.ios) return false;
+  return !!(o.userGesture || o.incomingSpeech);
+}
+// LiveKit startAudio() wakes the playback pipeline and can duck other apps.
+// Only when a person is actually talking, a user just tapped, or iOS needs to
+// resume a previously unlocked session after returning to the foreground.
+export function shouldWakeLiveKitAudio(opts) {
+  const o = opts || {};
+  if (o.transmitting || o.incomingSpeech) return true;
+  if (o.timer) return false;
+  if (o.userGesture) return true;
+  if (o.ios && o.resumePlayback) return true;
+  return false;
+}
+export function shouldHoldCarAudio(opts) {
+  const o = opts || {};
+  return !!(o.micOn || o.remoteTalking || o.monitorTalking);
+}
+export function shouldPauseIdleRemoteAudio(opts) {
+  return !shouldHoldCarAudio(opts);
+}
 
 // ── Module-level session state (the connection lives here, above the bar) ──
 let room = null;          // active LiveKit Room, or null
@@ -192,8 +222,13 @@ function _syncCarAudio(immediate) {
   // right now" (monRooms[id].talking, toggled by ActiveSpeakersChanged) fixes that while still
   // protecting the audio route for the real duration of playback.
   const monitorActive = Object.keys(monRooms).some((id) => monRooms[id] && monRooms[id].room && monRooms[id].talking);
-  _setCarAudio(talkActive || monitorActive, immediate);
+  _setCarAudio(shouldHoldCarAudio({
+    micOn: !!(session && room) && micOn,
+    remoteTalking: !!(session && room) && remoteTalking,
+    monitorTalking: monitorActive,
+  }), immediate);
   _syncVoiceService();
+  _syncIdleRemoteAudio();
 }
 
 // Called from the app's visibilitychange handler right before the WebView can be paused by
@@ -213,6 +248,64 @@ function _iosNative() {
     if (typeof window === 'undefined' || !window.GLAudioRouter) return false;
     return !/Android/i.test(navigator.userAgent || '');
   } catch (e) { return false; }
+}
+function _appleMobile() {
+  try {
+    if (_iosNative()) return true;
+    if (typeof navigator === 'undefined') return false;
+    return isAppleMobileUA(navigator.userAgent || '', navigator.maxTouchPoints || 0);
+  } catch (e) { return false; }
+}
+function _monitorTalking() {
+  try {
+    return Object.keys(monRooms).some((id) => monRooms[id] && monRooms[id].room && monRooms[id].talking);
+  } catch (e) { return false; }
+}
+function _speechActive() {
+  return !!(micOn || remoteTalking || _monitorTalking());
+}
+function _eachRemoteAudio(fn) {
+  try {
+    if (!audioSink) return;
+    audioSink.querySelectorAll('audio').forEach((el) => { try { fn(el); } catch (e) {} });
+  } catch (e) {}
+}
+function _playRemoteAudioElements() {
+  _eachRemoteAudio((el) => {
+    try { const p = el.play && el.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+  });
+}
+function _pauseRemoteAudioElements() {
+  _eachRemoteAudio((el) => { try { el.pause(); } catch (e) {} });
+}
+function _suspendIdleWebAudio() {
+  // A running AudioContext holds Android audio focus even with no sound coming out.
+  // iOS keeps the context so a later transmission can start without another tap.
+  try {
+    if (_appleMobile()) return;
+    if (typeof window !== 'undefined' && window._gvAC && window._gvAC.state === 'running') window._gvAC.suspend();
+  } catch (e) {}
+}
+function _syncIdleRemoteAudio() {
+  if (_speechActive()) {
+    _playRemoteAudioElements();
+    return;
+  }
+  _pauseRemoteAudioElements();
+  _suspendIdleWebAudio();
+}
+function _wakeLiveKitAudio(opts) {
+  const o = opts || {};
+  if (!shouldWakeLiveKitAudio({
+    ios: _appleMobile(),
+    userGesture: !!o.userGesture,
+    incomingSpeech: !!o.incomingSpeech || _speechActive(),
+    transmitting: !!o.transmitting || micOn,
+    resumePlayback: !!o.resumePlayback,
+    timer: !!o.timer,
+  })) return;
+  try { if (room) room.startAudio(); } catch (e) {}
+  try { Object.keys(monRooms).forEach((id) => { if (monRooms[id] && monRooms[id].room) monRooms[id].room.startAudio(); }); } catch (e) {}
 }
 
 // Native foreground service (window.GLAudioRouter.startVoiceService/stopVoiceService) that keeps
@@ -305,18 +398,21 @@ export function setStatus(text, color) {
 
 // iOS won't play WebRTC audio until a user gesture unlocks the audio system. Call this
 // SYNCHRONOUSLY from a tap (before any await) to unlock it, and resume any live room audio.
+// Android does not need the silent buffer — playing one ducks truck audio for no gain.
 export function unlockAudio() {
-  try {
-    var AC = window.AudioContext || window.webkitAudioContext;
-    if (AC) {
-      if (!window._gvAC) window._gvAC = new AC();
-      if (window._gvAC.state === 'suspended') window._gvAC.resume();
-      var b = window._gvAC.createBuffer(1, 1, 22050), s = window._gvAC.createBufferSource();
-      s.buffer = b; s.connect(window._gvAC.destination); s.start(0);
-    }
-  } catch (e) {}
-  try { if (room) room.startAudio(); } catch (e) {}
-  try { Object.keys(monRooms).forEach((id) => { if (monRooms[id].room) monRooms[id].room.startAudio(); }); } catch (e) {}
+  const ios = _appleMobile();
+  if (shouldPlaySilentUnlock({ ios, userGesture: true })) {
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        if (!window._gvAC) window._gvAC = new AC();
+        if (window._gvAC.state === 'suspended') window._gvAC.resume();
+        var b = window._gvAC.createBuffer(1, 1, 22050), s = window._gvAC.createBufferSource();
+        s.buffer = b; s.connect(window._gvAC.destination); s.start(0);
+      }
+    } catch (e) {}
+  }
+  _wakeLiveKitAudio({ userGesture: true });
 }
 
 // ── Public: open a voice session and connect right away ─────────────────────
@@ -466,17 +562,10 @@ async function connectOneMonitor(id, name) {
   try {
     const token = await mintToken(opts.tokenEndpoint, roomName, monIdentity, 'monitor');
     const r = new Room();
-    // Engage car-audio protection BEFORE connecting (direct call, not _syncCarAudio — this
-    // room isn't recorded as "active" in monRooms until after connect succeeds below, so the
-    // state-check wouldn't see it yet). Chromium's WebRTC can grab a Bluetooth SCO "call" link
-    // to a paired car within milliseconds of connect(), faster than a reactive poll can catch —
-    // so our native side needs to already be holding the right mode before that happens, not
-    // fix it up afterward. _syncCarAudio() below reconciles the definitive state once we know
-    // whether this connection actually succeeded.
-    // Skip once this device has already failed 3+ times in a row: at that point this isn't the
-    // fleeting blip the preemptive call exists for, and re-engaging it on every retry is what
-    // pins the native audio route on indefinitely (see monRetryCount comment above).
-    if ((monRetryCount[id] || 0) < 3) _setCarAudio(true);
+    // Listen-only monitor connects must not touch car-audio mode. The 1.5s native poll
+    // used to start here "just in case", and a reconnect loop kept it running with nobody
+    // talking — music ducking every few seconds on Android Auto. Routing engages only when
+    // ActiveSpeakersChanged / unmute says someone is actually talking (_syncCarAudio).
     r.on(RoomEvent.TrackSubscribed, (track, pub, participant) => {
       if (track.kind !== Track.Kind.Audio) return;
       // If you're actively in THIS device's Talk channel, that bar already plays it — skip to avoid echo.
@@ -486,9 +575,30 @@ async function connectOneMonitor(id, name) {
       if (!monHearOthers && participant && participant.identity !== id) return;
       const el = track.attach(); el.autoplay = true; el.setAttribute('playsinline', '');
       ensureAudioSink().appendChild(el);
+      const muted = !!(pub && pub.isMuted);
+      if (muted) { try { el.pause(); } catch (e) {} }
+      else {
+        const slot = monRooms[id];
+        if (slot) slot.talking = true;
+        try { const p = el.play && el.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+        try { r.startAudio(); } catch (e) {}
+        _syncCarAudio();
+      }
     });
     r.on(RoomEvent.TrackUnsubscribed, (track) => {
       if (track.kind === Track.Kind.Audio) track.detach().forEach((el) => el.remove());
+    });
+    r.on(RoomEvent.TrackMuted, (pub) => {
+      if (!pub || pub.kind !== Track.Kind.Audio) return;
+      try { (pub.track && pub.track.attachedElements || []).forEach((el) => { try { el.pause(); } catch (e) {} }); } catch (e) {}
+    });
+    r.on(RoomEvent.TrackUnmuted, (pub) => {
+      if (!pub || pub.kind !== Track.Kind.Audio) return;
+      const slot = monRooms[id];
+      if (slot) slot.talking = true;
+      try { (pub.track && pub.track.attachedElements || []).forEach((el) => { try { const p = el.play && el.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {} }); } catch (e) {}
+      try { r.startAudio(); } catch (e) {}
+      _syncCarAudio();
     });
     r.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
       const on = speakers.some((p) => p.identity && p.identity !== monIdentity);
@@ -532,7 +642,9 @@ async function connectOneMonitor(id, name) {
       const slot = monRooms[id];
       if (slot && slot.room === r && r.state === 'connected') monRetryCount[id] = 0;
     }, 60000);
-    try { await r.startAudio(); } catch (e) {}
+    // Do not startAudio() on an idle listen-only connect — that wakes Android playback
+    // with nobody talking. Incoming speech unmutes a track and starts audio then.
+    if (_speechActive()) { try { await r.startAudio(); } catch (e) {} }
     // Route monitor (auto-listen) audio to the LOUDSPEAKER (media path), not the earpiece —
     // but only while a session is genuinely active (_syncCarAudio checks real state, so this
     // never ends up stuck running when nothing needs it, unlike an unconditional _carAudio(true)).
@@ -639,6 +751,10 @@ async function connectVoice() {
       el.autoplay = true;
       el.setAttribute('playsinline', '');
       ensureAudioSink().appendChild(el);
+      // Idle PTT tracks stay subscribed but muted. Playing that silence holds Android
+      // audio focus and ducks the truck. Wait until the track is actually unmuted.
+      if (pub && pub.isMuted) { try { el.pause(); } catch (e) {} return; }
+      remoteTalking = true;
       // iOS: a freshly-attached WebRTC <audio> won't autoplay on its own — EACH transmission
       // creates a new track/element, which is why an already-connected iPhone went silent between
       // taps. Once audio has been unlocked (tap-to-join), an explicit play() + room.startAudio()
@@ -646,10 +762,23 @@ async function connectVoice() {
       // (never unlocked), the AudioPlaybackStatusChanged handler below surfaces the "Tap to hear".
       try { const p = el.play && el.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
       try { if (room) room.startAudio(); } catch (e) {}
+      _syncCarAudio();
     }
   });
   room.on(RoomEvent.TrackUnsubscribed, (track) => {
     if (track.kind === Track.Kind.Audio) track.detach().forEach((el) => el.remove());
+  });
+  room.on(RoomEvent.TrackMuted, (pub) => {
+    if (!pub || pub.kind !== Track.Kind.Audio) return;
+    try { (pub.track && pub.track.attachedElements || []).forEach((el) => { try { el.pause(); } catch (e) {} }); } catch (e) {}
+  });
+  room.on(RoomEvent.TrackUnmuted, (pub, participant) => {
+    if (!pub || pub.kind !== Track.Kind.Audio) return;
+    if (participant && window._isMuted && window._isMuted(participant.identity)) return;
+    remoteTalking = true;
+    try { (pub.track && pub.track.attachedElements || []).forEach((el) => { try { const p = el.play && el.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {} }); } catch (e) {}
+    try { if (room) room.startAudio(); } catch (e) {}
+    _syncCarAudio();
   });
 
   // Talker indicator: who is actively speaking; falls back to presence otherwise.
@@ -697,6 +826,8 @@ async function connectVoice() {
     if (room !== _thisRoom) return;              // superseded by a newer room (switch or leave)
     if (!session) return;                        // leaveVoice() nulls session — an intentional exit
     if (micOn) { try { setPtt(false); } catch (e) {} }
+    remoteTalking = false;
+    _syncCarAudio();
     _scheduleTalkReconnect('reconnecting');
   });
 
@@ -711,7 +842,16 @@ async function connectVoice() {
     // Don't grab the mic here — connect() is several awaits past the original tap,
     // so the user gesture is gone and getUserMedia would be blocked with no prompt.
     // The mic is acquired on the user's first PTT tap instead (a live gesture).
-    try { await room.startAudio(); } catch (e) {}
+    // startAudio() on an idle auto-join holds Android audio focus with nobody talking.
+    // iOS still needs it after a tap-to-join; Android waits for real incoming speech.
+    if (shouldWakeLiveKitAudio({
+      ios: _appleMobile(),
+      userGesture: !!(session && !session.listen),
+      incomingSpeech: remoteTalking,
+      transmitting: micOn,
+    })) {
+      try { await room.startAudio(); } catch (e) {}
+    }
     updatePresence();
     updatePttButton();
     if (room.canPlaybackAudio === false) showAudioBlocked();
@@ -879,7 +1019,7 @@ function hideAudioBlocked() {
   barEl.removeEventListener('click', _resumeAudio);
   updatePresence();
 }
-function _resumeAudio() { if (room) { try { room.startAudio(); } catch (e) {} } }
+function _resumeAudio() { _wakeLiveKitAudio({ userGesture: true }); _playRemoteAudioElements(); }
 
 // ───────────────────────────── docked bar UI ──────────────────────────────
 function ensureAudioSink() {
@@ -1094,24 +1234,26 @@ function escapeHtml(s) {
 // the same 'clip' reason as the iOS idle-listen session).
 export function resyncAudio() { try { _syncVoiceService(true); } catch (e) {} }
 
-// Coming back from background, a network hop, or a locked iPhone: unlock playback again
-// and rebuild a room LiveKit already gave up on. Safe to call from visibility/online/pageshow.
+// Coming back from background, a network hop, or a locked iPhone: rebuild a room LiveKit
+// already gave up on. Do NOT play the iOS silent unlock here — this also runs on Android
+// pageshow / visibility / online, and a silent buffer every few seconds is the truck-volume dip.
 export function resumeVoice() {
-  try { unlockAudio(); } catch (e) {}
   try {
     if (session && roomNeedsReconnect(room && room.state, true) && !_sessConnecting()) {
       _scheduleTalkReconnect('resume');
-    } else if (room) {
-      try { room.startAudio(); } catch (e) {}
+    } else {
+      _wakeLiveKitAudio({ resumePlayback: true, incomingSpeech: _speechActive(), transmitting: micOn });
     }
   } catch (e) {}
   try {
     Object.keys(monWanted).forEach((id) => {
       const slot = monRooms[id];
-      if (slot && slot.room) { try { slot.room.startAudio(); } catch (e) {} }
-      else if (monLastOpts) { try { connectOneMonitor(id, monWanted[id]); } catch (e) {} }
+      if (slot && slot.room) {
+        if (_speechActive()) { try { slot.room.startAudio(); } catch (e) {} }
+      } else if (monLastOpts) { try { connectOneMonitor(id, monWanted[id]); } catch (e) {} }
     });
   } catch (e) {}
+  try { _syncIdleRemoteAudio(); } catch (e) {}
 }
 function _sessConnecting() {
   try { return !!(session && session._connecting); } catch (e) { return false; }
