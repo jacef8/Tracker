@@ -137,8 +137,12 @@ class CarMapRenderer {
     }
     /** The open screen area (inside these pads) as a box on the flat, turned map. */
     private RectF freeRectF(float padX, float padTop, float padBot) {
+        return freeRectF(padX, padTop, padBot, padX);
+    }
+    private RectF freeRectF(float padX, float padTop, float padBot, float padRight) {
         Rect a = stable.isEmpty() ? new Rect(0, 0, w, h) : stable;
-        float L = a.left + padX, R = a.right - Math.max(padX, railRoom() + 34 * k), T0 = a.top + padTop, B = a.bottom - padBot;
+        float padR = Math.max(padRight, railRoom() + CarPinLayout.pinSide(k) + CarPinLayout.breath(k));
+        float L = a.left + padX, R = a.right - padR, T0 = a.top + padTop, B = a.bottom - padBot;
         if (!tilted()) return new RectF(L, T0, R, B);
         float[] tl = untiltPt(L, T0), tr = untiltPt(R, T0), bl = untiltPt(L, B), br = untiltPt(R, B);
         return new RectF(Math.max(tl[0], bl[0]), Math.max(tl[1], tr[1]), Math.min(tr[0], br[0]), Math.min(bl[1], br[1]));
@@ -160,9 +164,31 @@ class CarMapRenderer {
         return q[0] >= -m && q[1] >= -m && q[0] <= w + m && q[1] <= h + m;
     }
     /** The open map between the top edge and the toolbar, where the camera puts people. */
-    float freeTop() { return (stable.isEmpty() ? 0 : stable.top) + 48 * k; }
-    float freeBottom() { return dockTop() - 36 * k; }
-    float freeX() { Rect a = stable.isEmpty() ? new Rect(0, 0, w, h) : stable; return (a.left + a.right - railRoom()) / 2f; }
+    float freeTop() {
+        Rect a = stable.isEmpty() ? new Rect(0, 0, w, h) : stable;
+        return a.top + CarPinLayout.pinAbove(k) + CarPinLayout.breath(k);
+    }
+    float freeBottom() { return dockTop() - CarPinLayout.pinBelow(k) - CarPinLayout.breath(k); }
+    float freeX() {
+        Rect a = stable.isEmpty() ? new Rect(0, 0, w, h) : stable;
+        float[] pads = cameraPadValues();
+        return (a.left + pads[0] + a.right - pads[3]) / 2f;
+    }
+    float[] cameraPadValues() {
+        Rect a = stable.isEmpty() ? new Rect(0, 0, w, h) : stable;
+        return CarPinLayout.cameraPads(k, dockHeight(), railRoom(), a.top, a.bottom, h);
+    }
+    /** Map drawing stops here so pins and name pills never paint on the dock. */
+    float mapClipBottom() { return dockTop(); }
+    Rect mapClipRect() {
+        Rect a = stable.isEmpty() ? new Rect(0, 0, w, h) : stable;
+        int bot = Math.max(a.top + 1, Math.round(mapClipBottom()));
+        return new Rect(a.left, a.top, a.right, bot);
+    }
+    private void clipMapArea(Canvas c) {
+        Rect clip = mapClipRect();
+        c.clipRect(clip);
+    }
     List<Person> people = new ArrayList<>();
     // Stage 2 (1.5.1): last hour of each person's trail, and the crew's dropped pins.
     java.util.Map<String, double[][]> trails = new java.util.HashMap<>();
@@ -279,11 +305,10 @@ class CarMapRenderer {
             double x = x0 * ct - y0 * st, y = x0 * st + y0 * ct;
             minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y);
         }
-        Rect a = stable.isEmpty() ? new Rect(0, 0, w, h) : stable;
-        float[] pads = CarPinLayout.cameraPads(k, dockHeight(), railRoom(), a.top, a.bottom, h);
+        float[] pads = cameraPadValues();
         float padX = pads[0], padTop = pads[1], padBot = pads[2];
         buildTilt();
-        RectF fr = freeRectF(padX, padTop, padBot);
+        RectF fr = freeRectF(padX, padTop, padBot, pads[3]);
         double aw = Math.max(80, fr.width()), ah = Math.max(80, fr.height());
         double dx = Math.max(1e-9, maxX - minX), dy = Math.max(1e-9, maxY - minY);
         double z = Math.log(Math.min(aw / dx, ah / dy)) / Math.log(2);
@@ -310,9 +335,8 @@ class CarMapRenderer {
      *  `others` fits on the open map too ("need an auto zoom to keep everyone in the screen"). */
     void followFit(double la, double ln, List<double[]> others, float sxT, float syT) {
         buildTilt();
-        Rect a = stable.isEmpty() ? new Rect(0, 0, w, h) : stable;
-        float[] pads = CarPinLayout.cameraPads(k, dockHeight(), railRoom(), a.top, a.bottom, h);
-        RectF fr = freeRectF(pads[0], pads[1], pads[2]);
+        float[] pads = cameraPadValues();
+        RectF fr = freeRectF(pads[0], pads[1], pads[2], pads[3]);
         float[] an = untiltPt(sxT, syT);
         double tt = Math.toRadians(-rot), ct = Math.cos(tt), st = Math.sin(tt);
         double x0 = wx(ln, 0), y0 = wy(la, 0), mx = x0 * ct - y0 * st, my = x0 * st + y0 * ct;
@@ -419,7 +443,9 @@ class CarMapRenderer {
             // a layer that threw while a clip was saved left the canvas unbalanced, which the
             // hardware renderer does not survive. Now a failing layer is put back to its saved
             // state, skipped, and reported once, and the map keeps drawing.
-            layer(c, 0); layer(c, 1); layer(c, 2); layer(c, 3); layer(c, 6); layer(c, 4); layer(c, 5); layer(c, 7);
+            // Pins and labels first, then the dock on top, so a name pill never
+            // paints over Me | Crew | Picks even while the map is panned.
+            layer(c, 0); layer(c, 1); layer(c, 2); layer(c, 3); layer(c, 4); layer(c, 6); layer(c, 5); layer(c, 7);
         } catch (Throwable e) {
             reportOnce("draw", e);
         } finally {
@@ -438,6 +464,7 @@ class CarMapRenderer {
         if (layerOff[i]) return;
         int sc = c.save();
         try {
+            if (i >= 1 && i <= 4) clipMapArea(c);
             if (i <= 3 && tilted()) c.concat(tiltM);
             if (i <= 3 && rot != 0) c.rotate((float) -rot, cx(), cy());
             switch (i) {
@@ -791,7 +818,8 @@ class CarMapRenderer {
                 closeCand.add(new Object[]{ nm, a.lat, a.lng, live });
             }
         }
-        List<CarPinLayout.Placed> placed = CarPinLayout.place(plates, 4 * k);
+        Rect clip = mapClipRect();
+        List<CarPinLayout.Placed> placed = CarPinLayout.place(plates, 4 * k, mapClipBottom() - 4 * k, clip.top + 4 * k);
         for (CarPinLayout.Placed pl : placed) {
             if (!pl.visible) continue;
             String[] tx = plateTxt.get(pl.id);

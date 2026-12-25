@@ -19,8 +19,8 @@ const check = (name, ok, detail) => {
 check('build is 1127 in the page and version.json',
   /var APP_BUILD = 1127;/.test(src) && JSON.parse(readFileSync('public/version.json', 'utf8')).build === 1127);
 
-check('Android version is 1.5.19 / 48',
-  /versionCode 48/.test(gradle) && /versionName "1.5.19"/.test(gradle));
+check('Android version is 1.5.20 / 49',
+  /versionCode 49/.test(gradle) && /versionName "1.5.20"/.test(gradle));
 
 check('widget provider, preview, and description are declared',
   /WalkieWidgetProvider/.test(manifest)
