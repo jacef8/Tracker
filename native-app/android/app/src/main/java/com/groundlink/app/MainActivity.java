@@ -295,6 +295,9 @@ public class MainActivity extends BridgeActivity {
         }
         // Android Auto map (1.5.0): the page hands the truck screen its crew keys and picks.
         try { this.getBridge().getWebView().addJavascriptInterface(new GLCarBridge(this), "GLCar"); } catch (Exception e) {}
+        // Home-screen walkie-talkie widget (1.5.19): crew/talk state out, tap actions in.
+        try { this.getBridge().getWebView().addJavascriptInterface(new WalkieWidgetBridge(this), "GLWidget"); } catch (Exception e) {}
+        try { WalkieWidgetStore.captureIntent(this, getIntent()); } catch (Exception e) {}
         // Expose the car-radio audio router to the web app (voice.js).
         try {
             audioRouter = new AudioRouter(this);
@@ -411,7 +414,7 @@ public class MainActivity extends BridgeActivity {
                 }
                 // Version of this native shell, so the web app can offer features it adds.
                 @JavascriptInterface
-                public int nativeVersion() { return 23; }
+                public int nativeVersion() { return 24; }
                 // NOTE: a direct deep-link straight to the Location permission's own picker
                 // (Intent.ACTION_MANAGE_APP_PERMISSION) was tried and removed — confirmed
                 // on-device 2026-07-20 that launching it throws SecurityException requiring
@@ -514,6 +517,25 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         try { HeadlessTrackerService.startStandby(this); } catch (Exception e) {}
+        notifyWidgetAction();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        try { WalkieWidgetStore.captureIntent(this, intent); } catch (Exception e) {}
+        notifyWidgetAction();
+    }
+
+    // Tell the page a widget tap is waiting. Cold start also polls from JS, because the
+    // WebView may not have finished loading when the Activity first resumes.
+    private void notifyWidgetAction() {
+        try {
+            if (WalkieWidgetStore.peekActionJson(this).isEmpty()) return;
+            this.getBridge().getWebView().evaluateJavascript(
+                "try{window._glWidgetHandle&&window._glWidgetHandle()}catch(e){}", null);
+        } catch (Exception e) {}
     }
 
     @Override
