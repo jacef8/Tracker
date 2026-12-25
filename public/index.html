@@ -157,8 +157,8 @@ window._timedOnValue = function (orig) {
 <!-- Mapbox -->
 <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet" />
 <script src="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js"></script>
-<script src="/js/gl-honesty.js?v=1125"></script>
-<script src="/js/gl-gpx.js?v=1125"></script>
+<script src="/js/gl-honesty.js?v=1126"></script>
+<script src="/js/gl-gpx.js?v=1126"></script>
 
 <!-- Firebase -->
 <script type="module">
@@ -382,7 +382,7 @@ window._timedOnValue = function (orig) {
   } catch (e) { console.warn('auth init', e); }
 </script>
 
-<link rel="stylesheet" href="/css/app.css?v=1125" />
+<link rel="stylesheet" href="/css/app.css?v=1126" />
 </head>
 <body>
 <script>/* 1116: one map-first shell. Set before first paint so the old toolbar never flashes. */try{document.body.classList.add('simple-ui','gl-shell')}catch(e){}
@@ -2985,7 +2985,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1125;
+var APP_BUILD = 1126;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -11528,6 +11528,7 @@ function listenVoiceLog() {
     // Actively listening (foreground + voice bar up) → treat arrivals as heard live.
     if (document.visibilityState === 'visible' && document.getElementById('gv-bar') && arr.length) _setVlogSeen(arr[arr.length - 1].ts);
     _updateVlogBadge();
+    try { window._widgetSync && window._widgetSync(); } catch (e) {}
     var sheet = document.getElementById('voice-log-sheet');
     if (sheet && sheet.style.display === 'block') _renderVoiceLog();
   });
@@ -14596,6 +14597,8 @@ window._applyUpdate = function () {
 // Keep this list honest: user-visible changes only. Bug fixes belong here when someone noticed
 // the bug; internals never do. Newest first, and prune entries older than a few weeks.
 var CHANGELOG = [
+  { b: 1126, t: 'Walkie-talkie widget on the Android home screen',
+    d: 'Add the GroundLink Walkie-Talkie widget, then tap TALK to open this crew’s walkie-talkie ready to hold and talk. History replays recent transmissions.' },
   { b: 1125, t: 'Switch circle shows every crew name',
     d: 'Opening Switch circle lists each crew with its name, not just a letter. Back to Home sits at the top of that list, and a Home button stays on the map so you can leave without hunting through Tools.' },
   { b: 1124, t: 'Talk status stays fully on screen',
@@ -15356,6 +15359,8 @@ function enterMap(name, group, uid) {
     try { if (window._listenCircles) _listenCircles(); } catch (e) {}   // Family Circles — show regardless of which room this is
     try { setTimeout(function () { try { _renderDevices(); _renderCircles(); if (window._locatePending) { window._locatePending = false; _flyToDevice(); } } catch (e) {} }, 1400); } catch (e) {}
     try { listenVoiceLog(); } catch (e) {}
+    try { window._widgetSync && window._widgetSync(); } catch (e) {}
+    try { window._glWidgetHandle && window._glWidgetHandle(); } catch (e) {}
     // Opened from a "someone's talking" notification → pop the transmission log once it loads.
     if (window._pendingNotif === 'voice') { window._pendingNotif = null; setTimeout(function () { try { if (window._openVoiceLog) window._openVoiceLog(); } catch (e) {} }, 1400); }
     // Opened from a pin notification -> land on the pin, not just the room.
@@ -15571,6 +15576,7 @@ function showJoinScreen() {
     }
   } catch (e) {}
   try { window._renderCircleSwitcher(); } catch (e) {}
+  try { window._widgetSync && window._widgetSync(); } catch (e) {}
   // Pre-fill the name from the last session so returning users can join a room in one
   // tap without re-typing their name (and so an empty name doesn't silently block join).
   try {
@@ -15864,6 +15870,11 @@ function _showNativeUpdateBar(msg, url, mine, need, btn) {
       if (!url) return;
       var u;
       try { u = new URL(url); } catch (e) { return; }
+      // Widget taps also arrive as groundlink://widget/<action>?crew=...
+      if (u.protocol === 'groundlink:' && (u.hostname === 'widget' || u.host === 'widget')) {
+        try { window._glWidgetHandle && window._glWidgetHandle(); } catch (e) {}
+        return;
+      }
       // Device-share link: ?dshare=<code> or the short /d/<code> form.
       var dshare = u.searchParams.get('dshare');
       if (!dshare) { var dm = u.pathname.match(/^\/d\/([^\/?#]+)/); if (dm) dshare = decodeURIComponent(dm[1]); }
@@ -15895,6 +15906,156 @@ function _showNativeUpdateBar(msg, url, mine, need, btn) {
     // Warm: app already open when the link is tapped.
     AppPlugin.addListener('appUrlOpen', function (data) { if (data && data.url) applyDeepLink(data.url); });
   } catch (e) {}
+})();
+
+// ── Home-screen walkie widget (Android 1.5.19) ─────────────────────────────
+// The page writes crew / live / last-talk state to window.GLWidget so the
+// widget stays current without polling. A widget tap stores a pending action
+// in native prefs; this block runs it on cold start and on resume, including
+// after a crew switch reload.
+(function widgetWalkie() {
+  function nativeWidget() {
+    try { return window.GLWidget && window.GLWidget.setState ? window.GLWidget : null; } catch (e) { return null; }
+  }
+  function lastCrewKey() {
+    try { if (typeof groupName !== 'undefined' && groupName) return groupName; } catch (e) {}
+    try { var s = (typeof getSavedSession === 'function') ? getSavedSession() : {}; if (s && s.group) return s.group; } catch (e) {}
+    try { return localStorage.getItem('gl_group') || ''; } catch (e) { return ''; }
+  }
+  function crewLabel(key) {
+    if (!key) return '';
+    try { if (typeof _prettyGroup === 'function') return _prettyGroup(key); } catch (e) {}
+    return key;
+  }
+  function lastTalkLine() {
+    try {
+      var clips = window._voiceClips || [];
+      for (var i = clips.length - 1; i >= 0; i--) {
+        var c = clips[i];
+        if (!c || c.uid === userId) continue;
+        var ago = '';
+        try { ago = (typeof _vlogAgo === 'function') ? _vlogAgo(c.ts) : ''; } catch (e) {}
+        return (c.name || 'Crew') + (ago ? ' · ' + ago : '');
+      }
+    } catch (e) {}
+    return '';
+  }
+  window._widgetSync = function () {
+    var w = nativeWidget(); if (!w) return;
+    try {
+      var key = lastCrewKey();
+      var live = false, talking = false, room = '';
+      try {
+        var m = window._voiceModSync;
+        room = (m && m.currentRoom && m.currentRoom()) || '';
+        live = !!room;
+      } catch (e) {}
+      try { talking = !!window._imTalking; } catch (e) {}
+      var missed = 0;
+      try { if (typeof _vlogMissed === 'function' && typeof groupName !== 'undefined' && groupName) missed = _vlogMissed().length; } catch (e) {}
+      var last = lastTalkLine();
+      var status = '';
+      if (!key) status = 'Open GroundLink to pick a crew';
+      else if (talking) status = 'On air';
+      else if (window._widgetRemoteTalking) status = window._widgetRemoteTalking + ' talking';
+      else if (missed) status = missed === 1 ? '1 missed transmission' : missed + ' missed transmissions';
+      else if (live) status = 'Live · hold TALK';
+      else status = 'Ready to talk';
+      var payload = {
+        crewKey: key || '',
+        crewName: crewLabel(key),
+        status: status,
+        lastTalk: last,
+        live: live,
+        talking: talking,
+        missed: missed
+      };
+      var sig = JSON.stringify(payload);
+      if (sig === window._widgetSig) return;
+      window._widgetSig = sig;
+      w.setState(sig);
+    } catch (e) {}
+  };
+
+  function waitReady(tries, done) {
+    tries = tries || 0;
+    var uid = '';
+    try { uid = (typeof userId !== 'undefined' && userId) || ''; } catch (e) {}
+    if (!uid) { try { uid = (getSavedSession() || {}).uid || ''; } catch (e) {} }
+    var voiceOk = !!(window.VOICE_CONFIG && window.VOICE_CONFIG.livekitUrl);
+    if (uid && (voiceOk || tries > 40)) { done(); return; }
+    if (tries < 120) setTimeout(function () { waitReady(tries + 1, done); }, 500);
+  }
+
+  function openTalkBar(crewKey) {
+    var cfg = window.VOICE_CONFIG || {};
+    if (!cfg.livekitUrl || !cfg.tokenEndpoint) { try { toast('Voice isn\'t configured yet.'); } catch (e) {} return; }
+    var roomId = 'gv_' + crewKey + '_ALL';
+    var label = crewLabel(crewKey);
+    try { var m0 = window._voiceModSync; if (m0 && m0.unlockAudio) m0.unlockAudio(); } catch (e) {}
+    window._voiceMod().then(function (mod) {
+      try { if (mod.unlockAudio) mod.unlockAudio(); } catch (e) {}
+      mod.openVoice({
+        room: roomId,
+        identity: userId,
+        name: userName || 'Member',
+        partnerName: label + ' · channel',
+        livekitUrl: cfg.livekitUrl,
+        tokenEndpoint: cfg.tokenEndpoint,
+        listen: true,
+        show: true
+      });
+      try { localStorage.setItem('gl_open_channel', '1'); } catch (e) {}
+      try { window._inOpenChannel = true; if (window._updateChannelBtn) window._updateChannelBtn(); } catch (e) {}
+    }).catch(function () { try { toast('Voice failed to load — try again'); } catch (e) {} });
+  }
+
+  function runAction(act) {
+    if (!act || !act.action) return;
+    var action = String(act.action);
+    var crew = String(act.crew || lastCrewKey() || '');
+    var here = '';
+    try { here = (typeof groupName !== 'undefined' && groupName) || ''; } catch (e) {}
+    if ((action === 'talk' || action === 'history' || action === 'map') && crew && here !== crew) {
+      try { window._switchToRoom(crew, crewLabel(crew)); } catch (e) {}
+      return; // reload; pending action stays until the room is open
+    }
+    var w = nativeWidget();
+    try { if (w && w.clearAction) w.clearAction(); } catch (e) {}
+    if (action === 'talk') {
+      if (!crew) { try { toast('Pick a crew first'); } catch (e) {} return; }
+      openTalkBar(crew);
+      return;
+    }
+    if (action === 'history') {
+      try { if (window._openVoiceLog) window._openVoiceLog(); } catch (e) {}
+      return;
+    }
+    if (action === 'crew') {
+      try { if (window._ssCircle) window._ssCircle(); } catch (e) {}
+      return;
+    }
+    // map: already on the crew map after the switch above
+  }
+
+  window._glWidgetHandle = function () {
+    var w = nativeWidget(); if (!w || !w.peekAction) return;
+    var raw = '';
+    try { raw = w.peekAction() || ''; } catch (e) { return; }
+    if (!raw) return;
+    var act = null;
+    try { act = JSON.parse(raw); } catch (e) { try { w.clearAction(); } catch (x) {} return; }
+    waitReady(0, function () { runAction(act); });
+  };
+
+  try { setInterval(function () { try { window._widgetSync(); } catch (e) {} }, 8000); } catch (e) {}
+  try { document.addEventListener('visibilitychange', function () {
+    if (document.hidden) return;
+    try { window._widgetSync(); } catch (e) {}
+    try { window._glWidgetHandle(); } catch (e) {}
+  }); } catch (e) {}
+  try { setTimeout(function () { try { window._widgetSync(); } catch (e) {} try { window._glWidgetHandle(); } catch (e) {} }, 600); } catch (e) {}
+  try { setTimeout(function () { try { window._glWidgetHandle(); } catch (e) {} }, 2200); } catch (e) {}
 })();
 
 // 1055/1056: SHARED PINS. A share link carries what each pin IS (type, name, who sent it), and
@@ -37246,9 +37407,10 @@ window._voiceMod().then(function (m) {
     if (ev.type === 'deviceTalking') { try { window._onDeviceTalking && window._onDeviceTalking(ev); } catch (e) {} }
     // Report this device's talking / voice-room state to the account sessions registry so your
     // other devices can SEE it's transmitting (and offer a Listen button).
-    if (ev.type === 'ptt') { window._imTalking = !!ev.on; window._imVoiceRoom = ev.room || window._imVoiceRoom || ''; try { window._writeSession && window._writeSession(); } catch (e) {} }
-    if (ev.type === 'joined') { window._imVoiceRoom = ev.room || ''; try { window._writeSession && window._writeSession(); } catch (e) {} }
-    if (ev.type === 'left') { window._imTalking = false; window._imVoiceRoom = ''; try { window._writeSession && window._writeSession(); } catch (e) {} }
+    if (ev.type === 'ptt') { window._imTalking = !!ev.on; window._imVoiceRoom = ev.room || window._imVoiceRoom || ''; try { window._writeSession && window._writeSession(); } catch (e) {} try { window._widgetSync && window._widgetSync(); } catch (e) {} }
+    if (ev.type === 'talking') { window._widgetRemoteTalking = ev.who || ''; try { window._widgetSync && window._widgetSync(); } catch (e) {} }
+    if (ev.type === 'joined') { window._imVoiceRoom = ev.room || ''; try { window._writeSession && window._writeSession(); } catch (e) {} try { window._widgetSync && window._widgetSync(); } catch (e) {} }
+    if (ev.type === 'left') { window._imTalking = false; window._imVoiceRoom = ''; window._widgetRemoteTalking = ''; try { window._writeSession && window._writeSession(); } catch (e) {} try { window._widgetSync && window._widgetSync(); } catch (e) {} }
     if (ev.type === 'ptt' && window._evt) window._evt('🎙 PTT ' + (ev.on ? 'keyed (talking)' : 'released'));
     if (ev.type === 'joined' && window._evt) window._evt('🎙 voice connected (room ' + (ev.room || '') + ')');
     if (ev.type === 'error' && window._evt) window._evt('🎙 voice error: ' + (ev.message || ''));

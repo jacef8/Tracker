@@ -14,8 +14,8 @@ const check = (name, ok, detail) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}${detail ? '  ' + detail : ''}`);
 };
 
-check('build is 1125',
-  /var APP_BUILD = 1125;/.test(idx) && JSON.parse(readFileSync('public/version.json', 'utf8')).build === 1125);
+check('build is 1126',
+  /var APP_BUILD = 1126;/.test(idx) && JSON.parse(readFileSync('public/version.json', 'utf8')).build === 1126);
 
 check('talker status is no longer locked to a 15px line',
   !/#gv-bar \.gv-talker \{[^}]*height:\s*15px/.test(vj)
