@@ -14,7 +14,7 @@ const homeHub = (src.match(/<div id="home-hub"[\s\S]*?<\/div>/) || [''])[0];
 const pinsToolbar = (src.match(/<div id="pins-saved-toolbar"[\s\S]*?<\/div>/) || [''])[0];
 
 check('the page loads the GPX generator',
-  /<script src="\/js\/gl-gpx\.js\?v=1128"><\/script>/.test(src));
+  /<script src="\/js\/gl-gpx\.js\?v=1129"><\/script>/.test(src));
 check('Export GPX sheet sits above the Home screen',
   /id="gpx-export-sheet"[^>]*z-index:960/.test(src));
 check('Export GPX sheet is in the page',

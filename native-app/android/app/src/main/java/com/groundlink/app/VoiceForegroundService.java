@@ -41,6 +41,7 @@ public class VoiceForegroundService extends Service {
     private static final int NOTIF_ID = 43;
     private static final String PREFS = "groundlink_voice_svc";
     private static final String PREF_ICON_VISIBLE = "icon_visible";
+    private static volatile boolean running = false;
 
     public static void start(Context ctx) {
         try {
@@ -70,9 +71,10 @@ public class VoiceForegroundService extends Service {
     public static void setIconVisible(Context ctx, boolean visible) {
         try {
             prefs(ctx).edit().putBoolean(PREF_ICON_VISIBLE, visible).apply();
-            // Nudge the already-running service (if any) to rebuild its notification. A plain
-            // start() re-enters onStartCommand, which re-derives everything from prefs.
-            start(ctx);
+            // Only rebuild the notification if the voice service is already running. Starting
+            // it from a Settings toggle used to launch a microphone/media foreground service
+            // with no room connected, and re-posting the notification could duck car audio.
+            if (running) start(ctx);
         } catch (Exception e) { Log.e(TAG, "setIconVisible() failed", e); }
     }
 
@@ -92,6 +94,7 @@ public class VoiceForegroundService extends Service {
         // no per-service sandboxing. This service's entire job is a reliability nicety for voice;
         // it should never be the thing that takes the app down if something in notification
         // building goes wrong on some OEM skin we haven't seen.
+        running = true;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 try {
@@ -115,6 +118,12 @@ public class VoiceForegroundService extends Service {
         return START_STICKY;
     }
 
+    @Override
+    public void onDestroy() {
+        running = false;
+        super.onDestroy();
+    }
+
     private Notification buildNotification() {
         boolean iconVisible = prefs(this).getBoolean(PREF_ICON_VISIBLE, false);
         String chanId = iconVisible ? CHAN_VISIBLE : CHAN_HIDDEN;
@@ -130,6 +139,8 @@ public class VoiceForegroundService extends Service {
                 // channel — only importance is locked, name/description still update.
                 NotificationChannel ch = new NotificationChannel(chanId, iconVisible ? "Voice (status icon)" : "Voice (silent)", importance);
                 ch.setShowBadge(false);
+                ch.setSound(null, null);
+                ch.enableVibration(false);
                 nm.createNotificationChannel(ch);
             }
         }
@@ -144,6 +155,8 @@ public class VoiceForegroundService extends Service {
             .setContentText("Listening for transmissions")
             .setSmallIcon(R.drawable.ic_stat_groundlink)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
             .setPriority(iconVisible ? NotificationCompat.PRIORITY_LOW : NotificationCompat.PRIORITY_MIN);
         if (pi != null) b.setContentIntent(pi);
         return b.build();

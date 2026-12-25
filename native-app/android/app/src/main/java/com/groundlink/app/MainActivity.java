@@ -271,6 +271,7 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception e) {
             // If anything is unavailable, fall back to default behavior.
         }
+        checkLiveWebBuild();
         // Push-to-talk voice uses the WebView's getUserMedia, which needs the RECORD_AUDIO
         // *runtime* permission — declaring it in the manifest is not enough on Android 6+.
         // Nothing was requesting it, so the mic was silently blocked with no system prompt.
@@ -518,6 +519,29 @@ public class MainActivity extends BridgeActivity {
         super.onResume();
         try { HeadlessTrackerService.startStandby(this); } catch (Exception e) {}
         notifyWidgetAction();
+        checkLiveWebBuild();
+    }
+
+    // The WebView HTTP cache is already LOAD_NO_CACHE, but the page service worker can still
+    // hand back yesterday's HTML. After a walkie-talkie audio fix that left a phone dipping
+    // the truck radio, resume must pick up the live build unless someone is holding Talk.
+    private void checkLiveWebBuild() {
+        try {
+            this.getBridge().getWebView().evaluateJavascript(
+                "(function(){try{"
+                    + "if(!/GroundLinkNative/i.test(navigator.userAgent||''))return;"
+                    + "fetch('version.json?t='+Date.now(),{cache:'no-store'}).then(function(r){return r&&r.ok?r.json():null}).then(function(j){"
+                    + "if(!j||typeof j.build!=='number')return;"
+                    + "var cur=+(window.APP_BUILD||0);"
+                    + "if(!(j.build>cur))return;"
+                    + "if(window._imTalking)return;"
+                    + "location.replace('/?b='+j.build+'&t='+Date.now());"
+                    + "}).catch(function(){});"
+                    + "}catch(e){}})()",
+                null);
+        } catch (Exception e) {
+            // Non-fatal — the in-page version watcher still offers the update.
+        }
     }
 
     @Override

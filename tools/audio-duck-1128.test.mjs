@@ -9,10 +9,10 @@ const main = readFileSync('native-app/android/app/src/main/java/com/groundlink/a
 let fails = 0;
 const check = (ok, label) => { console.log((ok ? 'ok    ' : 'FAIL  ') + label); if (!ok) fails++; };
 
-check(/var APP_BUILD = 1128;/.test(idx) && JSON.parse(readFileSync('public/version.json', 'utf8')).build === 1128,
-  'build is 1128 in the page and version.json');
+check(/var APP_BUILD = 1129;/.test(idx) && JSON.parse(readFileSync('public/version.json', 'utf8')).build === 1129,
+  'build is 1129 in the page and version.json');
 check(/\{ b: 1128, t: 'Walkie-talkie no longer dips truck volume'/.test(idx),
-  'changelog tells drivers the truck volume dip is fixed');
+  'changelog still records the 1128 truck-volume note');
 
 const start = vj.indexOf('export function voiceBackoffMs');
 const end = vj.indexOf('// ── Module-level session state');
@@ -55,8 +55,10 @@ check(helpers.shouldWakeLiveKitAudio({ incomingSpeech: true }) === true,
   'incoming walkie-talkie speech wakes playback on every phone');
 check(helpers.shouldWakeLiveKitAudio({ transmitting: true }) === true,
   'holding Talk wakes playback');
-check(helpers.shouldWakeLiveKitAudio({ userGesture: true }) === true,
-  'a real tap may start audio so Tap to hear still works');
+check(helpers.shouldWakeLiveKitAudio({ ios: true, userGesture: true }) === true,
+  'an iPhone tap may start audio so Tap to hear still works');
+check(helpers.shouldWakeLiveKitAudio({ hearTap: true }) === true,
+  'Tap to hear may start audio on every phone');
 
 check(helpers.shouldHoldCarAudio({}) === false, 'idle rooms do not hold car-audio mode');
 check(helpers.shouldHoldCarAudio({ micOn: true }) === true, 'transmitting holds car-audio mode');
@@ -82,7 +84,8 @@ check(!/if \(\(monRetryCount\[id\] \|\| 0\) < 3\) _setCarAudio\(true\)/.test(vj)
   'a listen-only monitor connect no longer pre-starts the 1.5s car-audio poll');
 check(/TrackMuted/.test(vj) && /TrackUnmuted/.test(vj),
   'muted idle PTT tracks pause and unmute starts playback');
-check(/if \(pub && pub\.isMuted\) \{ try \{ el\.pause\(\); \} catch \(e\) \{\} return; \}/.test(vj),
+check(/shouldTreatRemoteTrackAsSpeech\(\{ muted: !!\(pub && pub\.isMuted\), subscribed: true \}\)/.test(vj)
+  && /try \{ el\.pause\(\); \} catch \(e\) \{\} return;/.test(vj),
   'a newly subscribed muted track is not played');
 check(/_pauseRemoteAudioElements/.test(vj) && /_suspendIdleWebAudio/.test(vj),
   'idle playback pauses remote audio and suspends Android WebAudio');

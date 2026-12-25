@@ -151,6 +151,8 @@ self.addEventListener('fetch', e => {
   // in the woods that was most of the wait. When the fetch brings a different build, the open
   // pages are told, and one that was opened in the last few seconds switches to it.
   if (e.request.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/index.html')) {
+    var nativeNav = false;
+    try { nativeNav = /GroundLinkNative/i.test(e.request.headers.get('user-agent') || ''); } catch (e4) {}
     var fresh = fetch(e.request, { cache: 'no-store' }).then(async function (resp) {
       try {
         if (!resp || !resp.ok) return resp;
@@ -170,6 +172,16 @@ self.addEventListener('fetch', e => {
     });
     e.waitUntil(fresh.catch(function () {}));
     e.respondWith((async function () {
+      // The Android WebView must not stay on a cached older build after a ducking fix
+      // ships. LOAD_NO_CACHE on the WebView does not bypass this worker, so native
+      // navigations are network-first. Browser/PWA opens still use the saved page.
+      if (nativeNav) {
+        try { return await fresh; } catch (err) {
+          var cachedNative = null;
+          try { cachedNative = await (await caches.open(PAGE_CACHE)).match('/'); } catch (e5) {}
+          return cachedNative || new Response('Offline — open GroundLink again once you have signal.', { status: 503 });
+        }
+      }
       var have = null;
       try { have = await (await caches.open(PAGE_CACHE)).match('/'); } catch (e2) {}
       if (have) return have;

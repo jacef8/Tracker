@@ -12,12 +12,12 @@ const check = (name, ok, detail) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}${detail ? '  ' + detail : ''}`);
 };
 
-check('Android version is 1.5.20 / 49',
-  /versionCode 49/.test(gradle) && /versionName "1.5.20"/.test(gradle));
+check('Android version is 1.5.21 / 50',
+  /versionCode 50/.test(gradle) && /versionName "1.5.21"/.test(gradle));
 
-check('native-latest offers Android 1.5.20 / 49 for phone and car',
-  latest.android === 49 && latest.androidVersion === '1.5.20'
-  && latest.androidCar === 49 && latest.androidCarVersion === '1.5.20'
+check('native-latest offers Android 1.5.21 / 50 for phone and car',
+  latest.android === 50 && latest.androidVersion === '1.5.21'
+  && latest.androidCar === 50 && latest.androidCarVersion === '1.5.21'
   && latest.ios === 85 && latest.iosVersion === '1.0.25');
 
 check('camera pads include the dock, the name pill, and breathing room',
