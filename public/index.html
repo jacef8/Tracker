@@ -157,8 +157,8 @@ window._timedOnValue = function (orig) {
 <!-- Mapbox -->
 <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet" />
 <script src="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js"></script>
-<script src="/js/gl-honesty.js?v=1127"></script>
-<script src="/js/gl-gpx.js?v=1127"></script>
+<script src="/js/gl-honesty.js?v=1128"></script>
+<script src="/js/gl-gpx.js?v=1128"></script>
 
 <!-- Firebase -->
 <script type="module">
@@ -382,7 +382,7 @@ window._timedOnValue = function (orig) {
   } catch (e) { console.warn('auth init', e); }
 </script>
 
-<link rel="stylesheet" href="/css/app.css?v=1127" />
+<link rel="stylesheet" href="/css/app.css?v=1128" />
 </head>
 <body>
 <script>/* 1116: one map-first shell. Set before first paint so the old toolbar never flashes. */try{document.body.classList.add('simple-ui','gl-shell')}catch(e){}
@@ -2984,7 +2984,7 @@ const COLORS = ['#3fb950','#58a6ff','#ff7b72','#d2a8ff','#ffa657','#79c0ff','#e6
 // Single source of truth for the build number. Bump this AND public/version.json on every
 // deploy. The service worker is registered with this as a ?v= query, so every deploy forces
 // a fresh worker (new script URL) that purges old caches — no more PWAs stuck on old builds.
-var APP_BUILD = 1127;
+var APP_BUILD = 1128;
 // 986: how long opening the app takes on each phone, in ms from the tap: page (the page itself
 // arrived), fb (signed in and connected), map (map drawn), people (first member positions).
 // Sent with _writeDiag so a real phone's numbers can be read from outside.
@@ -9889,7 +9889,9 @@ window._setToggleCarAudio = function () {
   // Apply immediately if a call is live.
   try {
     var a = window.GLAudioRouter;
-    if (a) { if (on && a.startMediaMode) a.startMediaMode(); else if (!on && a.stopMediaMode) a.stopMediaMode(); }
+    // Turning the setting on must not start the 1.5s routing poll by itself. That poll
+    // is only for a live transmission; idle it ducks Android Auto every few seconds.
+    if (a && !on && a.stopMediaMode) a.stopMediaMode();
   } catch (e) {}
   toast(on ? 'Car radio stays on during voice' : 'Car-radio fix off');
 };
@@ -14596,6 +14598,8 @@ window._applyUpdate = function () {
 // Keep this list honest: user-visible changes only. Bug fixes belong here when someone noticed
 // the bug; internals never do. Newest first, and prune entries older than a few weeks.
 var CHANGELOG = [
+  { b: 1128, t: 'Walkie-talkie no longer dips truck volume',
+    d: 'After using Talk, Android Auto music and radio stay at a steady volume. GroundLink only takes the audio path while someone is actually talking.' },
   { b: 1127, t: 'Export GPX sits next to Import on the map',
     d: 'Open Pins on the map, switch to My Saved, and tap Export GPX beside Import.' },
   { b: 1126, t: 'Walkie-talkie widget on the Android home screen',
@@ -22234,14 +22238,23 @@ function _glAudio() {
 }
 (function _unlockAudioOnce() {
   function unlock() {
-    var ctx = _glAudio();
-    try {
-      if (ctx) {
-        var b = ctx.createBuffer(1, 1, 22050);
-        var s = ctx.createBufferSource();
-        s.buffer = b; s.connect(ctx.destination); s.start(0);
-      }
-    } catch (e) {}
+    // This used to run on every touchstart, touchend, AND click, and each run played a
+    // silent buffer plus LiveKit startAudio(). On Android that re-requests audio focus
+    // and ducks Android Auto. iOS still needs the one-time gesture unlock.
+    if (window._audioUnlockDone) return;
+    window._audioUnlockDone = 1;
+    var ios = false;
+    try { ios = (typeof _isIOSVoice === 'function') ? _isIOSVoice() : /iphone|ipad|ipod/i.test(navigator.userAgent || ''); } catch (e) {}
+    if (ios) {
+      var ctx = _glAudio();
+      try {
+        if (ctx) {
+          var b = ctx.createBuffer(1, 1, 22050);
+          var s = ctx.createBufferSource();
+          s.buffer = b; s.connect(ctx.destination); s.start(0);
+        }
+      } catch (e) {}
+    }
     // Unlock the WebRTC side too, SYNCHRONOUSLY -- iOS only honours this while the gesture is
     // still live, so it cannot wait on a dynamic import. The module handle is used if it is
     // already loaded; if it is not, there is no room playing yet and the next tap will do it.
@@ -22250,7 +22263,8 @@ function _glAudio() {
     window._userGestured = 1;
     try {
       var m = window._voiceModSync;
-      if (m && m.unlockAudio) { m.unlockAudio(); window._audioUnlocked = 1; }
+      if (ios && m && m.unlockAudio) { m.unlockAudio(); window._audioUnlocked = 1; }
+      else if (m) { window._audioUnlocked = 1; }
     } catch (e) {}
     // A channel the member already opted into and could not hear without tapping a banner:
     // join it now that audio is permitted.
@@ -36626,7 +36640,9 @@ async function _joinOpenChannel() {
   var roomId = _channelRoomId();
   try {
     var mod = await window._voiceMod();
-    try { if (mod.unlockAudio) mod.unlockAudio(); } catch (e) {}
+    // iOS needs the gesture unlock to hear later transmissions. Android auto-join
+    // must not play a silent buffer or startAudio() while the channel is idle.
+    try { if (_isIOSVoice() && mod.unlockAudio) mod.unlockAudio(); } catch (e) {}
     var already = mod.currentRoom && mod.currentRoom() === roomId;
     if (!already) {
       mod.openVoice({ room: roomId, identity: userId, name: userName || 'Member',
@@ -37250,7 +37266,8 @@ try {
     // The tap that opened the map may have happened before this module existed. Honour it now
     // rather than asking the member for a second one.
     try {
-      if (window._userGestured && m.unlockAudio) { m.unlockAudio(); window._audioUnlocked = 1; }
+      if (window._userGestured && _isIOSVoice() && m.unlockAudio) { m.unlockAudio(); window._audioUnlocked = 1; }
+      else if (window._userGestured) { window._audioUnlocked = 1; }
       if (window._audioUnlocked && window._pendingChannelJoin && !(window._callBlocksChannel && window._callBlocksChannel())) {
         window._pendingChannelJoin = 0;
         if (typeof _joinOpenChannel === 'function') _joinOpenChannel();

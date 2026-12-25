@@ -13,8 +13,8 @@ const check = (name, ok, detail) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}${detail ? '  ' + detail : ''}`);
 };
 
-check('build is 1127 in the page and version.json',
-  /var APP_BUILD = 1127;/.test(src) && JSON.parse(readFileSync('public/version.json', 'utf8')).build === 1127);
+check('build is 1128 in the page and version.json',
+  /var APP_BUILD = 1128;/.test(src) && JSON.parse(readFileSync('public/version.json', 'utf8')).build === 1128);
 
 check('Switch circle rows still render avatar, name, subtitle, and chevron',
   /window\._ssCircle = function \(\) \{[\s\S]*ss-who[\s\S]*ss-name[\s\S]*ss-where[\s\S]*ss-go/.test(src)
